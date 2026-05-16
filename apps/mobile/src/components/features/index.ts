@@ -1,0 +1,13 @@
+/**
+ * components/features — Domain-specific components barrel export.
+ * These contain Ustad G business logic and domain-specific styling.
+ */
+
+export { default as ServiceChip } from './ServiceChip';
+export { default as ProviderCard } from './ProviderCard';
+export { default as TrustScoreBadge } from './TrustScoreBadge';
+export { default as BookingCard } from './BookingCard';
+export { default as TimelineItem } from './TimelineItem';
+export { default as ActionCard } from './ActionCard';
+export { default as BottomTabBar } from './BottomTabBar';
+export type { TabId } from './BottomTabBar';

@@ -1,0 +1,28 @@
+/**
+ * apps/mobile/src/screens/index.ts
+ *
+ * Barrel export for all screen components.
+ * Route files in app/ import from here.
+ */
+
+// Auth screens
+export { default as LoginScreen } from './LoginScreen';
+export { default as SignupScreen } from './SignupScreen';
+export { default as RoleSelectionScreen } from './RoleSelectionScreen';
+export { default as ProfileSetupScreen } from './ProfileSetupScreen';
+
+// Tab screens
+export { default as HomeScreen } from './HomeScreen';
+export { default as BookingsScreen } from './BookingsScreen';
+export { default as RequestSummaryScreen } from './RequestSummaryScreen';
+export { default as AIChatScreen } from './AIChatScreen';
+export { default as ProfileScreen } from './ProfileScreen';
+
+// Modal screens
+export { default as ProviderMatchingScreen } from './ProviderMatchingScreen';
+export { default as ProviderDetailScreen } from './ProviderDetailScreen';
+export { default as BookingConfirmationScreen } from './BookingConfirmationScreen';
+export { default as BookingDetailScreen } from './BookingDetailScreen';
+export { default as AgentTraceScreen } from './AgentTraceScreen';
+export { default as VoiceAgentScreen } from './VoiceAgentScreen';
+export { default as ProviderPortalScreen } from './ProviderPortalScreen';

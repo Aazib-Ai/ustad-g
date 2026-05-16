@@ -1,0 +1,37 @@
+-- ══════════════════════════════════════════════════════════════════
+-- Ustad G — RLS Policy Reference
+-- ══════════════════════════════════════════════════════════════════
+--
+-- This file is a REFERENCE copy of the RLS policies.
+-- The authoritative source is: migrations/002_enable_rls.sql
+--
+-- Policy Summary (48 total):
+--
+-- ┌─────────────────────┬────────┬────────┬────────┬────────┐
+-- │ Table               │ SELECT │ INSERT │ UPDATE │ DELETE │
+-- ├─────────────────────┼────────┼────────┼────────┼────────┤
+-- │ profiles            │ 2      │ 1      │ 2      │ 1      │
+-- │ service_categories  │ 2      │ 1      │ 1      │ 1      │
+-- │ providers           │ 2      │ 1      │ 2      │ 1      │
+-- │ provider_services   │ 1      │ 2      │ 2      │ 2      │
+-- │ availability_slots  │ 3      │ 2      │ 2      │ 2      │
+-- │ bookings            │ 3      │ 1      │ 2      │ 1      │
+-- │ reminders           │ 3      │ 1      │ 1      │ 1      │
+-- │ follow_ups          │ 3      │ 1      │ 1      │ 1      │
+-- │ agent_traces        │ 3      │ 0      │ 0      │ 0      │
+-- │ reviews             │ 1      │ 1      │ 0      │ 1      │
+-- ├─────────────────────┼────────┼────────┼────────┼────────┤
+-- │ TOTAL               │ 23     │ 11     │ 11     │ 11     │
+-- └─────────────────────┴────────┴────────┴────────┴────────┘
+--
+-- Key rules:
+--   ❌ Zero public write access
+--   ❌ Zero anonymous access
+--   ✅ Agent traces are immutable (no UPDATE/DELETE)
+--   ✅ Reviews require completed booking status
+--   ✅ Reminders/follow-ups INSERT via service role only
+--   ✅ Service role bypasses all RLS (for Edge Functions)
+--
+-- See migrations/002_enable_rls.sql for full implementation.
+-- See AGENTS.md Section 8 for business rules.
+-- ══════════════════════════════════════════════════════════════════
