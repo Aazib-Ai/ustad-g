@@ -27,9 +27,15 @@ export async function signUp(
   password: string
 ): Promise<AuthResult<{ user: User | null; session: Session | null }>> {
   try {
+    console.log('[AUTH] signUp called with email:', email);
     const { data, error } = await supabase.auth.signUp({ email, password });
 
+    console.log('[AUTH] signUp response — error:', error?.message ?? 'none');
+    console.log('[AUTH] signUp response — user:', data?.user?.id ?? 'null');
+    console.log('[AUTH] signUp response — session:', data?.session ? 'YES' : 'NULL');
+
     if (error) {
+      console.log('[AUTH] signUp error code:', error.status, error.name);
       return { data: null, error: formatAuthError(error) };
     }
 
@@ -38,6 +44,7 @@ export async function signUp(
       error: null,
     };
   } catch (e) {
+    console.log('[AUTH] signUp EXCEPTION:', e);
     return { data: null, error: 'An unexpected error occurred. Please try again.' };
   }
 }

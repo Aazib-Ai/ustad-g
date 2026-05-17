@@ -68,7 +68,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   get needsRole() {
-    return !!get().profile && !get().profile.role;
+    return !!get().profile && !get().profile?.role;
   },
 
   // ─── Initialize ──────────────────────────────────────────────────
@@ -90,14 +90,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       // Set up auth state listener
       supabase.auth.onAuthStateChange(async (event, newSession) => {
+        console.log('[AUTH LISTENER] Event:', event, '| Session:', newSession ? 'YES' : 'NULL');
         set({ session: newSession, user: newSession?.user ?? null });
 
         if (event === 'SIGNED_IN' && newSession) {
+          console.log('[AUTH LISTENER] SIGNED_IN — loading profile for:', newSession.user.id);
           const { data: profile } = await profileService.getProfile(newSession.user.id);
+          console.log('[AUTH LISTENER] Profile loaded:', profile ? 'YES' : 'NULL');
           set({ profile });
         }
 
         if (event === 'SIGNED_OUT') {
+          console.log('[AUTH LISTENER] SIGNED_OUT — clearing all state');
           set({ profile: null, user: null, session: null });
         }
       });
@@ -111,23 +115,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // ─── Sign Up ─────────────────────────────────────────────────────
 
   signUp: async (email, password) => {
+    console.log('[STORE] signUp action called');
     set({ isLoading: true, error: null });
 
     const result = await authService.signUp(email, password);
 
+    console.log('[STORE] signUp result — error:', result.error ?? 'none');
+    console.log('[STORE] signUp result — data:', result.data ? 'present' : 'null');
+
     if (result.error) {
+      console.log('[STORE] signUp FAILED:', result.error);
       set({ isLoading: false, error: result.error });
       return { error: result.error };
     }
 
     if (result.data) {
+      console.log('[STORE] signUp user id:', result.data.user?.id ?? 'null');
+      console.log('[STORE] signUp session:', result.data.session ? 'YES' : 'NULL');
+
       set({
         user: result.data.user,
         session: result.data.session,
         isLoading: false,
       });
+
+      // If we have a session immediately (email confirmation disabled),
+      // try to load the profile that the DB trigger should have created.
+      if (result.data.session && result.data.user) {
+        console.log('[STORE] Loading profile for user:', result.data.user.id);
+        const { data: profile } = await profileService.getProfile(result.data.user.id);
+        console.log('[STORE] Profile loaded:', profile ? 'YES' : 'NULL');
+        if (profile) {
+          set({ profile });
+        }
+      }
     }
 
+    console.log('[STORE] signUp returning success (error: null)');
     return { error: null };
   },
 

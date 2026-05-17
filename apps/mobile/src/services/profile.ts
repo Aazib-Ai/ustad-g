@@ -64,7 +64,9 @@ export async function getProfile(userId: string): Promise<ProfileResult<Profile>
 }
 
 /**
- * Create a new profile for the current user.
+ * Create or update a profile for the current user.
+ * Uses upsert so it works whether or not the DB trigger
+ * (handle_new_user) already created the profile row.
  * RLS ensures id must match auth.uid().
  */
 export async function createProfile(
@@ -73,19 +75,18 @@ export async function createProfile(
   try {
     const { data, error } = await supabase
       .from('profiles')
-      .insert(input)
+      .upsert(input, { onConflict: 'id' })
       .select()
       .single();
 
     if (error) {
-      if (error.code === '23505') {
-        return { data: null, error: 'Profile already exists.' };
-      }
+      console.warn('[ProfileService] createProfile error:', error.code, error.message);
       return { data: null, error: 'Failed to create profile.' };
     }
 
     return { data: data as Profile, error: null };
   } catch (e) {
+    console.warn('[ProfileService] createProfile exception:', e);
     return { data: null, error: 'Failed to create profile.' };
   }
 }

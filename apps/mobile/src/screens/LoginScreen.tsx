@@ -6,7 +6,7 @@
  * parrot-yellow accent, rounded cards, 44px+ touch targets.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -29,6 +29,9 @@ export default function LoginScreen({ onNavigateToSignup }: LoginScreenProps) {
   const [password, setPassword] = useState('');
 
   const { signIn, isLoading, error, clearError } = useAuthStore();
+
+  // Clear stale errors from previous screens (e.g. signup rate limit)
+  useEffect(() => { clearError(); }, []);
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) return;

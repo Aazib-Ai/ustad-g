@@ -2,7 +2,7 @@
  * apps/mobile/src/screens/SignupScreen.tsx
  *
  * Registration screen with email/password.
- * On success → navigates to Role Selection.
+ * On success → EmailConfirmationScreen or Role Selection.
  */
 
 import React, { useState } from 'react';
@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { colors, radii, spacing, typography, shadows, TOUCH_TARGET } from '../theme';
 import { useAuthStore } from '../store/authStore';
+import EmailConfirmationScreen from './EmailConfirmationScreen';
 
 interface SignupScreenProps {
   onNavigateToLogin: () => void;
@@ -31,9 +32,12 @@ export default function SignupScreen({ onNavigateToLogin, onSignupSuccess }: Sig
   const [confirmPassword, setConfirmPassword] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const { signUp, isLoading, error, clearError } = useAuthStore();
+  const { signUp, session, isLoading, error, clearError } = useAuthStore();
+  const [signupSuccess, setSignupSuccess] = useState(false);
 
   const handleSignup = async () => {
+    console.log('[SIGNUP SCREEN] handleSignup called');
+    console.log('[SIGNUP SCREEN] fullName:', fullName, 'email:', email);
     setLocalError(null);
     clearError();
 
@@ -42,14 +46,39 @@ export default function SignupScreen({ onNavigateToLogin, onSignupSuccess }: Sig
     if (password.length < 6) { setLocalError('Password must be at least 6 characters.'); return; }
     if (password !== confirmPassword) { setLocalError('Passwords do not match.'); return; }
 
+    console.log('[SIGNUP SCREEN] Validation passed, calling signUp...');
     const result = await signUp(email.trim(), password);
+    console.log('[SIGNUP SCREEN] signUp returned:', JSON.stringify(result));
+
     if (!result.error) {
-      onSignupSuccess();
+      // Check if we got a session immediately (email confirmation disabled)
+      const currentSession = useAuthStore.getState().session;
+      console.log('[SIGNUP SCREEN] Current session after signup:', currentSession ? 'YES' : 'NULL');
+      if (currentSession) {
+        console.log('[SIGNUP SCREEN] → Navigating to onSignupSuccess (role selection)');
+        onSignupSuccess();
+      } else {
+        console.log('[SIGNUP SCREEN] → Showing email confirmation screen');
+        setSignupSuccess(true);
+      }
+    } else {
+      console.log('[SIGNUP SCREEN] signUp had error:', result.error);
     }
   };
 
   const displayError = localError || error;
   const isDisabled = isLoading || !fullName.trim() || !email.trim() || !password || !confirmPassword;
+
+  // ─── Email Confirmation Screen ────────────────────────────────────
+  if (signupSuccess) {
+    return (
+      <EmailConfirmationScreen
+        email={email}
+        onNavigateToLogin={onNavigateToLogin}
+        onEmailConfirmed={onSignupSuccess}
+      />
+    );
+  }
 
   return (
     <KeyboardAvoidingView

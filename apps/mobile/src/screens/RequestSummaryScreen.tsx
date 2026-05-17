@@ -6,38 +6,78 @@
  * Triggers the orchestrate-service-request Edge Function.
  */
 
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AppScreen, AppHeader, PrimaryButton, TextInputCard, SectionHeader } from '../components/ui';
 import { ServiceChip } from '../components/features';
+import { getCategories } from '../services/categories';
+import { orchestrateRequest } from '../services/agent';
 import { colors, radii, shadows, spacing, typography } from '../theme';
-
-const CATEGORIES = [
-  { id: '1', icon: '❄️', label: 'AC Tech' },
-  { id: '2', icon: '⚡', label: 'Electrician' },
-  { id: '3', icon: '🔧', label: 'Plumber' },
-  { id: '4', icon: '📚', label: 'Tutor' },
-  { id: '5', icon: '💇', label: 'Beautician' },
-  { id: '6', icon: '🧹', label: 'Cleaner' },
-  { id: '7', icon: '🪚', label: 'Carpenter' },
-  { id: '8', icon: '🔩', label: 'Mechanic' },
-];
+import type { ServiceCategory } from '../../../../packages/shared/types';
 
 const TIME_SLOTS = ['Morning', 'Afternoon', 'Evening', 'ASAP'];
 
 export default function RequestSummaryScreen() {
   const router = useRouter();
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedCategoryName, setSelectedCategoryName] = useState<string>('');
   const [location, setLocation] = useState('');
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [description, setDescription] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const canSubmit = selectedCategory && location.trim();
+  useEffect(() => {
+    loadCategories();
+  }, []);
 
-  const handleSubmit = () => {
-    // Will trigger Edge Function → LangGraph pipeline
-    router.push('/provider-matching');
+  const loadCategories = async () => {
+    const result = await getCategories();
+    if (result.data) setCategories(result.data);
+  };
+
+  const canSubmit = (selectedCategory && location.trim()) || description.trim();
+
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+
+    try {
+      // Build natural language input from form or use raw description
+      let rawInput = description.trim();
+      if (!rawInput && selectedCategoryName && location) {
+        rawInput = `I need a ${selectedCategoryName} in ${location}`;
+        if (selectedTime) rawInput += ` ${selectedTime === 'ASAP' ? 'as soon as possible' : selectedTime.toLowerCase()}`;
+      }
+
+      if (!rawInput) {
+        Alert.alert('Missing Info', 'Please describe what you need or select a service and location.');
+        setIsSubmitting(false);
+        return;
+      }
+
+      const result = await orchestrateRequest(rawInput);
+
+      if (result.status === 'completed' && result.providers?.length) {
+        router.push({
+          pathname: '/provider-matching',
+          params: {
+            providers: JSON.stringify(result.providers),
+            sessionId: result.sessionId || '',
+            intent: JSON.stringify(result.intent || {}),
+          },
+        });
+      } else if (result.status === 'clarification_needed') {
+        Alert.alert('Need More Info', result.clarificationQuestion || 'Please provide more details.');
+      } else {
+        Alert.alert('No Providers Found', result.error || 'Try a different area or service type.');
+      }
+    } catch (e) {
+      Alert.alert('Error', 'Something went wrong. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -73,13 +113,16 @@ export default function RequestSummaryScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRow}
         >
-          {CATEGORIES.map((cat) => (
+          {categories.map((cat) => (
             <ServiceChip
               key={cat.id}
-              icon={cat.icon}
-              label={cat.label}
+              icon={cat.icon || '🔧'}
+              label={cat.name}
               selected={selectedCategory === cat.id}
-              onPress={() => setSelectedCategory(cat.id)}
+              onPress={() => {
+                setSelectedCategory(cat.id);
+                setSelectedCategoryName(cat.name);
+              }}
             />
           ))}
         </ScrollView>
@@ -110,9 +153,10 @@ export default function RequestSummaryScreen() {
 
         {/* Submit */}
         <PrimaryButton
-          title="Find Providers ✨"
+          title={isSubmitting ? 'Finding Providers...' : 'Find Providers ✨'}
           onPress={handleSubmit}
-          disabled={!canSubmit && !description.trim()}
+          disabled={!canSubmit || isSubmitting}
+          loading={isSubmitting}
           style={styles.submitBtn}
         />
       </ScrollView>

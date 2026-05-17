@@ -1,80 +1,68 @@
 /**
  * BookingConfirmationScreen — Booking confirmed celebration.
- *
- * Shows booking code, provider info, and next steps.
- * AGENTS.md: Booking code format UG-YYYY-XXXXXX.
+ * Receives real booking data from route params.
  */
 
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { AppScreen, PrimaryButton, SecondaryButton } from '../components/ui';
 import { colors, radii, shadows, spacing, typography } from '../theme';
 
 export default function BookingConfirmationScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    bookingCode?: string; providerName?: string; serviceType?: string;
+    date?: string; time?: string; area?: string; trustScore?: string; sessionId?: string;
+  }>();
+
+  const bookingCode = params.bookingCode || 'UG-XXXX-XXXXXX';
+  const providerName = params.providerName || 'Provider';
+  const serviceType = params.serviceType || 'Service';
+  const date = params.date || 'TBD';
+  const time = params.time || 'TBD';
+  const area = params.area || 'Islamabad';
+  const trustScore = params.trustScore || '0';
 
   return (
     <AppScreen>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
-      >
-        {/* Success Animation Area */}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         <View style={styles.successArea}>
           <Text style={styles.checkmark}>✅</Text>
           <Text style={styles.title}>Booking Confirmed!</Text>
           <Text style={styles.subtitle}>Your service has been booked successfully</Text>
         </View>
 
-        {/* Booking Details Card */}
         <View style={[styles.detailCard, shadows.md]}>
-          <Text style={styles.bookingCode}>UG-2026-001234</Text>
-
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Service</Text>
-            <Text style={styles.detailValue}>AC Technician</Text>
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Provider</Text>
-            <Text style={styles.detailValue}>CoolTech AC Services</Text>
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Date & Time</Text>
-            <Text style={styles.detailValue}>Tomorrow, 9:00 AM</Text>
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Location</Text>
-            <Text style={styles.detailValue}>G-13, Islamabad</Text>
-          </View>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Trust Score</Text>
-            <Text style={[styles.detailValue, styles.trustValue]}>🛡️ 98/100</Text>
-          </View>
+          <Text style={styles.bookingCode}>{bookingCode}</Text>
+          {[
+            { label: 'Service', value: serviceType },
+            { label: 'Provider', value: providerName },
+            { label: 'Date & Time', value: `${date}, ${time}` },
+            { label: 'Location', value: area },
+            { label: 'Trust Score', value: `🛡️ ${trustScore}/100` },
+          ].map((item, i) => (
+            <View key={i} style={styles.detailRow}>
+              <Text style={styles.detailLabel}>{item.label}</Text>
+              <Text style={[styles.detailValue, item.label === 'Trust Score' && styles.trustValue]}>{item.value}</Text>
+            </View>
+          ))}
         </View>
 
-        {/* Reminder Info */}
         <View style={[styles.reminderCard, shadows.sm]}>
           <Text style={styles.reminderIcon}>🔔</Text>
           <View style={styles.reminderContent}>
             <Text style={styles.reminderTitle}>Reminder Set</Text>
-            <Text style={styles.reminderText}>
-              You'll receive a reminder at 8:30 AM tomorrow
-            </Text>
+            <Text style={styles.reminderText}>You'll receive a reminder before your appointment</Text>
           </View>
         </View>
 
-        {/* Actions */}
         <PrimaryButton
           title="View Agent Trace 🔍"
-          onPress={() => router.push('/agent-trace')}
+          onPress={() => router.push({ pathname: '/agent-trace', params: { sessionId: params.sessionId || '' } })}
           style={styles.primaryAction}
         />
-        <SecondaryButton
-          title="Go to Home"
-          onPress={() => router.replace('/(tabs)/home')}
-          style={styles.secondaryAction}
-        />
+        <SecondaryButton title="Go to Home" onPress={() => router.replace('/(tabs)/home')} style={styles.secondaryAction} />
       </ScrollView>
     </AppScreen>
   );
@@ -82,74 +70,21 @@ export default function BookingConfirmationScreen() {
 
 const styles = StyleSheet.create({
   scroll: { paddingBottom: 100 },
-  successArea: {
-    alignItems: 'center',
-    paddingVertical: spacing.xxxl,
-  },
+  successArea: { alignItems: 'center', paddingVertical: spacing.xxxl },
   checkmark: { fontSize: 72, marginBottom: spacing.md },
-  title: {
-    fontSize: typography.sizes.xxl,
-    fontWeight: typography.weights.extraBold,
-    color: colors.textPrimary,
-    marginBottom: spacing.xs,
-  },
-  subtitle: {
-    fontSize: typography.sizes.md,
-    color: colors.textSecondary,
-    textAlign: 'center',
-  },
-  detailCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.xl,
-    padding: spacing.xl,
-    marginBottom: spacing.lg,
-  },
-  bookingCode: {
-    fontSize: typography.sizes.xl,
-    fontWeight: typography.weights.extraBold,
-    color: colors.accent,
-    textAlign: 'center',
-    marginBottom: spacing.lg,
-    letterSpacing: 1,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
-  },
-  detailLabel: {
-    fontSize: typography.sizes.sm,
-    color: colors.textSecondary,
-  },
-  detailValue: {
-    fontSize: typography.sizes.sm,
-    fontWeight: typography.weights.bold,
-    color: colors.textPrimary,
-  },
+  title: { fontSize: typography.sizes.xxl, fontWeight: typography.weights.extraBold, color: colors.textPrimary, marginBottom: spacing.xs },
+  subtitle: { fontSize: typography.sizes.md, color: colors.textSecondary, textAlign: 'center' },
+  detailCard: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.xl, marginBottom: spacing.lg },
+  bookingCode: { fontSize: typography.sizes.xl, fontWeight: typography.weights.extraBold, color: colors.accent, textAlign: 'center', marginBottom: spacing.lg, letterSpacing: 1 },
+  detailRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.borderLight },
+  detailLabel: { fontSize: typography.sizes.sm, color: colors.textSecondary },
+  detailValue: { fontSize: typography.sizes.sm, fontWeight: typography.weights.bold, color: colors.textPrimary },
   trustValue: { color: colors.accent },
-  reminderCard: {
-    flexDirection: 'row',
-    backgroundColor: colors.accentLight,
-    borderRadius: radii.xl,
-    padding: spacing.lg,
-    marginBottom: spacing.xl,
-    gap: spacing.md,
-    alignItems: 'center',
-  },
+  reminderCard: { flexDirection: 'row', backgroundColor: colors.accentLight, borderRadius: radii.xl, padding: spacing.lg, marginBottom: spacing.xl, gap: spacing.md, alignItems: 'center' },
   reminderIcon: { fontSize: 28 },
   reminderContent: { flex: 1 },
-  reminderTitle: {
-    fontSize: typography.sizes.md,
-    fontWeight: typography.weights.bold,
-    color: colors.textPrimary,
-    marginBottom: spacing.xxs,
-  },
-  reminderText: {
-    fontSize: typography.sizes.sm,
-    color: colors.textSecondary,
-  },
+  reminderTitle: { fontSize: typography.sizes.md, fontWeight: typography.weights.bold, color: colors.textPrimary, marginBottom: spacing.xxs },
+  reminderText: { fontSize: typography.sizes.sm, color: colors.textSecondary },
   primaryAction: { marginBottom: spacing.sm },
   secondaryAction: {},
 });
