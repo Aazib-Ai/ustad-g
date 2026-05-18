@@ -27,7 +27,7 @@ export default function ProviderMatchingScreen() {
     return (
       <AppScreen>
         <AppHeader title="Matched Providers" onBack={() => router.back()} />
-        <EmptyState icon="🔍" title="No providers found" message="Try a different service or area." actionLabel="Try Again" onAction={() => router.back()} />
+        <EmptyState iconName="search" title="No providers found" message="Try a different service or area." actionLabel="Try Again" onAction={() => router.back()} />
       </AppScreen>
     );
   }

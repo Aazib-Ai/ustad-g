@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
 import { AppScreen, AppHeader, PrimaryButton, MetricPill, SectionHeader } from '../components/ui';
 import { TrustScoreBadge } from '../components/features';
 import { getProviderById, getProviderSlots } from '../services/providers';
@@ -125,13 +126,13 @@ export default function ProviderDetailScreen() {
           <View style={styles.avatarRow}>
             <View style={styles.avatar}>
               <Text style={styles.avatarText}>{provider.business_name.charAt(0)}</Text>
-              {provider.verified && (<View style={styles.verifiedDot}><Text style={styles.verifiedIcon}>✓</Text></View>)}
+              {provider.verified && (<View style={styles.verifiedDot}><Feather name="check" size={10} color={colors.textOnAccent} /></View>)}
             </View>
             <View style={styles.info}>
               <Text style={styles.name}>{provider.business_name}</Text>
               <Text style={styles.category}>{catName}</Text>
               <View style={styles.ratingRow}>
-                <Text style={styles.star}>★</Text>
+                <Feather name="star" size={13} color={colors.accent} />
                 <Text style={styles.ratingVal}>{Number(provider.rating).toFixed(1)}</Text>
                 <Text style={styles.ratingCount}>({provider.completed_jobs} jobs)</Text>
               </View>
@@ -139,9 +140,9 @@ export default function ProviderDetailScreen() {
             <TrustScoreBadge score={provider.trust_score} size="lg" />
           </View>
           <View style={styles.metrics}>
-            <MetricPill icon="📍" label={provider.area} value={provider.city} variant="subtle" />
+            <MetricPill iconName="map-pin" label={provider.area} value={provider.city} variant="subtle" />
             <MetricPill value={`${provider.completed_jobs}+`} label="Jobs" variant="accent" />
-            <MetricPill icon="⏱️" label={`~${provider.response_time_minutes || 30} min`} variant="surface" />
+            <MetricPill iconName="clock" label={`~${provider.response_time_minutes || 30} min`} variant="surface" />
           </View>
         </View>
 
@@ -191,7 +192,7 @@ export default function ProviderDetailScreen() {
           onPress={handleBook}
           disabled={!selectedSlot || booking}
           loading={booking}
-          icon="📅"
+          iconName="calendar"
           style={styles.bookBtn}
         />
       </ScrollView>
@@ -211,7 +212,6 @@ const styles = StyleSheet.create({
   name: { fontSize: typography.sizes.lg, fontWeight: typography.weights.bold, color: colors.textPrimary },
   category: { fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.xs },
   ratingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xxs },
-  star: { fontSize: 14, color: colors.accent },
   ratingVal: { fontSize: typography.sizes.sm, fontWeight: typography.weights.bold, color: colors.textPrimary },
   ratingCount: { fontSize: typography.sizes.xs, color: colors.textTertiary },
   metrics: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
@@ -224,9 +224,9 @@ const styles = StyleSheet.create({
   servicePrice: { fontSize: typography.sizes.sm, fontWeight: typography.weights.bold, color: colors.accent },
   noSlots: { textAlign: 'center', color: colors.textTertiary, fontSize: typography.sizes.sm, paddingVertical: spacing.lg },
   slotsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.xl },
-  slot: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.full, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surface },
+  slot: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.chip, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surface, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   slotSelected: { borderColor: colors.accent, backgroundColor: colors.accentLight },
-  slotText: { fontSize: typography.sizes.sm, fontWeight: typography.weights.medium, color: colors.textSecondary },
-  slotTextSelected: { color: colors.accentDark, fontWeight: typography.weights.bold },
+  slotText: { fontSize: typography.sizes.sm, fontWeight: '600', color: colors.textSecondary },
+  slotTextSelected: { color: colors.accentDeep, fontWeight: '700' },
   bookBtn: { marginTop: spacing.sm },
 });

@@ -1,155 +1,687 @@
 /**
- * HomeScreen — Customer landing page.
+ * HomeScreen — new_design.md §Screen 2
  *
- * Layout (from reference mockup):
- *   - Greeting header with user name
- *   - Search bar for services
- *   - Service category grid (chips) — from DB
- *   - Hero banner card
- *   - Top rated providers section — from DB
+ * Layout:
+ *   ┌─────────────────────────────────────────┐
+ *   │  YELLOW HEADER CARD (rounded bottom)    │
+ *   │    Logo | Bell                          │
+ *   │    "Hello, Name!" greeting              │
+ *   │    Large request input + mic            │
+ *   └─────────────────────────────────────────┘
+ *   (cream background below)
+ *   Quick action cards
+ *   Trust promo card
+ *   Popular categories grid
+ *   Top rated providers
  */
 
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  Modal,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { AppScreen, AppHeader, SectionHeader, TextInputCard } from '../components/ui';
-import { ServiceChip, ActionCard, ProviderCard } from '../components/features';
+import { Feather } from '@expo/vector-icons';
+import { ProviderCard } from '../components/features';
+import LogoImage from '../components/ui/LogoImage';
 import { useAuthStore } from '../store/authStore';
-import { getCategories } from '../services/categories';
 import { getTopProviders } from '../services/providers';
-import { colors, spacing, typography } from '../theme';
-import type { ServiceCategory, Provider } from '../../../../packages/shared/types';
+import {
+  colors,
+  radii,
+  shadows,
+  spacing,
+  typography,
+  LIST_BOTTOM_PADDING,
+} from '../theme';
+import type { Provider } from '../../../../packages/shared/types';
+import { supabase } from '../lib/supabase';
+
+// ─── Category grid ─────────────────────────────────────────────────
+const CATEGORIES = [
+  { slug: 'ac_technician', label: 'AC Repair',   icon: 'wind'    as const },
+  { slug: 'electrician',   label: 'Electrician', icon: 'zap'     as const },
+  { slug: 'plumber',       label: 'Plumber',     icon: 'droplet' as const },
+  { slug: 'painter',       label: 'Painter',     icon: 'edit-3'  as const },
+  { slug: 'carpenter',     label: 'Carpenter',   icon: 'tool'    as const },
+  { slug: 'cleaner',       label: 'Cleaning',    icon: 'trash-2' as const },
+  { slug: 'mechanic',      label: 'Mechanic',    icon: 'settings' as const },
+  { slug: 'more',          label: 'More',        icon: 'grid'    as const },
+];
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { profile } = useAuthStore();
-  const firstName = profile?.full_name?.split(' ')[0] || 'there';
+  const { profile, user, loadProfile, updateProfile } = useAuthStore();
 
-  const [categories, setCategories] = useState<ServiceCategory[]>([]);
-  const [providers, setProviders] = useState<(Provider & { service_categories?: { name: string; slug: string; icon: string } })[]>([]);
+  // Reload profile from Supabase on mount to ensure fresh data
+  useEffect(() => {
+    if (user && (!profile || !profile.full_name)) {
+      loadProfile();
+    }
+  }, [user?.id]);
+
+  const rawName =
+    profile?.full_name ||
+    user?.user_metadata?.full_name ||
+    (user?.email ? user.email.split('@')[0] : 'User');
+  const firstName = rawName.split(' ')[0];
+
+  const [locationModalVisible, setLocationModalVisible] = useState(false);
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
+  const [requestText, setRequestText] = useState('');
+
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(0.5)).current;
+  const gradientAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    loadData();
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(gradientAnim, {
+          toValue: 1,
+          duration: 3000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(gradientAnim, {
+          toValue: 0,
+          duration: 3000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+
+    Animated.loop(
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.3,
+            duration: 1500,
+            easing: Easing.out(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1500,
+            easing: Easing.in(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(pulseOpacity, {
+            toValue: 0,
+            duration: 1500,
+            easing: Easing.out(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseOpacity, {
+            toValue: 0.5,
+            duration: 1500,
+            easing: Easing.in(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ])
+      ])
+    ).start();
+
+    getTopProviders(4).then((r) => {
+      if (r.data) {
+        const sorted = (r.data as Provider[]).sort((a, b) => b.trust_score - a.trust_score);
+        setProviders(sorted);
+      }
+      setLoading(false);
+    });
   }, []);
 
-  const loadData = async () => {
-    setLoading(true);
-    const [catResult, provResult] = await Promise.all([
-      getCategories(),
-      getTopProviders(5),
-    ]);
-    if (catResult.data) setCategories(catResult.data);
-    if (provResult.data) setProviders(provResult.data as any);
-    setLoading(false);
+  const handleRequestSubmit = () => {
+    if (requestText.trim()) {
+      router.push(`/(tabs)/chat?initialText=${encodeURIComponent(requestText.trim())}`);
+      setRequestText('');
+    }
   };
 
   return (
-    <AppScreen>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {/* Header */}
-        <AppHeader
-          title="Ustad"
-          accentTitle="G"
-          rightIcon="🔔"
-          onRightPress={() => {}}
-          rightIcon2="⚙️"
-          onRightPress2={() => router.push('/(tabs)/profile')}
-        />
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
 
-        {/* Greeting */}
-        <Text style={styles.greeting}>Hello, {firstName} 👋</Text>
-        <Text style={styles.greetingSub}>What service do you need today?</Text>
+      {/* ── App Bar ───────────────────────────────────────────── */}
+      <View style={styles.appBar}>
+        <View style={styles.logoRow}>
+          <LogoImage variant="icon-dark" width={52} height={52} />
+          <Text style={styles.brandName}>
+            Ustad<Text style={styles.brandG}> G</Text>
+          </Text>
+        </View>
 
-        {/* Search */}
-        <TextInputCard
-          placeholder="Search for services..."
-          leftIcon="🔍"
-          containerStyle={styles.searchContainer}
-        />
+        <View style={styles.appBarRight}>
+          {/* Location pill */}
+          <Pressable style={styles.locationPill} onPress={() => setLocationModalVisible(true)}>
+            <Feather name="map-pin" size={12} color={colors.textSecondary} />
+            <Text style={styles.locationText}>{profile?.area || 'Islamabad, G-13'}</Text>
+            <Feather name="chevron-down" size={12} color={colors.textSecondary} />
+          </Pressable>
 
-        {/* Categories */}
-        <SectionHeader title="Services" actionLabel="View All" onAction={() => {}} />
-        {loading ? (
-          <ActivityIndicator color={colors.accent} style={{ paddingVertical: spacing.lg }} />
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipRow}
-          >
-            {categories.map((cat) => (
-              <ServiceChip
-                key={cat.id}
-                icon={cat.icon || '🔧'}
-                label={cat.name}
-                onPress={() => router.push('/(tabs)/new-request')}
-              />
-            ))}
-          </ScrollView>
-        )}
+          {/* Bell button */}
+          <Pressable style={styles.bellBtn}>
+            <Feather name="bell" size={20} color={colors.textPrimary} />
+            <View style={styles.badge} />
+          </Pressable>
+        </View>
+      </View>
 
-        {/* Hero Banner */}
-        <ActionCard
-          title="Verified Experts. Trusted Services."
-          subtitle="Find skilled professionals near you, powered by AI matching."
-          actionLabel="Find Now"
-          onAction={() => router.push('/(tabs)/new-request')}
-          icon="🏆"
-          style={styles.heroCard}
-        />
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.content}>
+          {/* ── Greeting ──────────────────────────────────────── */}
+          <View style={styles.greetingWrap}>
+            <Text style={styles.greeting}>Hello, <Text style={styles.greeting2}>{firstName}!</Text> </Text>
+            <Text style={styles.greetingSub}>What service do you need today?</Text>
+          </View>
 
-        {/* Top Providers */}
-        <SectionHeader title="Top Rated" actionLabel="See All" onAction={() => {}} />
-        {loading ? (
-          <ActivityIndicator color={colors.accent} style={{ paddingVertical: spacing.lg }} />
-        ) : providers.length === 0 ? (
-          <Text style={styles.emptyText}>No providers available yet.</Text>
-        ) : (
-          providers.map((p) => (
-            <ProviderCard
-              key={p.id}
-              businessName={p.business_name}
-              categoryName={(p as any).service_categories?.name || ''}
-              rating={Number(p.rating)}
-              completedJobs={p.completed_jobs}
-              distance={p.area}
-              area={p.area}
-              verified={p.verified}
-              trustScore={p.trust_score}
-              onPress={() => router.push({ pathname: '/provider-detail', params: { providerId: p.id } })}
+          {/* ── Large Voice Component Box ─────────────────────── */}
+          <View style={[styles.voiceBoxContainer, shadows.md]}>
+            <LinearGradient
+              colors={['#0B0B0B', '#1C1A14']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
             />
-          ))
-        )}
+            <Animated.View style={[StyleSheet.absoluteFill, { opacity: gradientAnim }]}>
+              <LinearGradient
+                colors={['#1C1A14', '#FFC21A']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
 
-        {/* Bottom padding */}
-        <View style={{ height: spacing.xxxl }} />
+            <Pressable 
+              style={styles.voiceBox}
+              onPress={() => router.push('/(tabs)/chat')}
+            >
+              <View style={styles.voiceIconContainer}>
+                <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulseAnim }], opacity: pulseOpacity }]} />
+                <View style={styles.micCircle}>
+                  <Feather name="mic" size={40} color={colors.primary} />
+                </View>
+              </View>
+              <Text style={[styles.voiceTitle, { color: '#FFC21A' }]}>Tap to Speak</Text>
+              <Text style={[styles.voiceSubtitle, { color: 'rgba(255,255,255,0.7)' }]}>e.g., "Mujhe AC repair karwana hai"</Text>
+            </Pressable>
+
+            {/* ── Manual Request Input ──────────────────────────── */}
+            <View style={styles.requestContainer}>
+              <TextInput
+                style={styles.requestInput}
+                placeholder="Or type your request here..."
+                placeholderTextColor={colors.textTertiary}
+                value={requestText}
+                onChangeText={setRequestText}
+                onSubmitEditing={handleRequestSubmit}
+                returnKeyType="send"
+              />
+              <Pressable 
+                style={styles.sendBtn}
+                onPress={handleRequestSubmit}
+              >
+                <Feather name="send" size={16} color={colors.primary} />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* ── Popular Categories ────────────────────────────── */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Popular Services</Text>
+            <Pressable>
+              <Text style={styles.sectionLink}>View All</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.categoriesGrid}>
+            {CATEGORIES.map((cat) => (
+              <Pressable
+                key={cat.slug}
+                style={[styles.catCard, shadows.sm]}
+                onPress={() =>
+                  router.push({
+                    pathname: '/service-browse',
+                    params: { slug: cat.slug, label: cat.label },
+                  })
+                }
+              >
+                <View style={styles.catIcon}>
+                  <Feather name={cat.icon} size={22} color={colors.textPrimary} />
+                </View>
+                <Text style={styles.catLabel} numberOfLines={1}>{cat.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {/* ── Top Rated Providers ───────────────────────────── */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Top Rated</Text>
+            <Pressable>
+              <Text style={styles.sectionLink}>See All</Text>
+            </Pressable>
+          </View>
+
+          {loading ? (
+            <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.xl }} />
+          ) : providers.length === 0 ? (
+            <Text style={styles.emptyText}>No providers available yet.</Text>
+          ) : (
+            providers.map((p) => (
+              <ProviderCard
+                key={p.id}
+                businessName={p.business_name}
+                categoryName={(p as any).service_categories?.name || ''}
+                rating={Number(p.rating)}
+                completedJobs={p.completed_jobs}
+                distance={p.area}
+                area={p.area}
+                verified={p.verified}
+                trustScore={p.trust_score}
+                profileImageUrl={p.profile_image_url}
+                onTimeRate={p.trust_score > 90 ? 98 : 92}
+                cancellationRate={p.trust_score > 90 ? 1 : 4}
+                onPress={() =>
+                  router.push({ pathname: '/provider-detail', params: { providerId: p.id } })
+                }
+              />
+            ))
+          )}
+
+        </View>
       </ScrollView>
-    </AppScreen>
+
+      {/* Location Modal */}
+      <Modal
+        visible={locationModalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setLocationModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Select Your Area</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {[
+                'G-13', 'G-11', 'G-10', 'G-9',
+                'F-10', 'F-11', 'F-8', 'F-7',
+                'I-8', 'I-10', 'I-14',
+                'Blue Area', 'Bahria Town', 'E-11', 'DHA',
+                'Rawalpindi Saddar'
+              ].map(area => (
+                <Pressable
+                  key={area}
+                  style={styles.areaOption}
+                  onPress={() => {
+                    updateProfile({ area });
+                    setLocationModalVisible(false);
+                  }}
+                >
+                  <Text style={[
+                    styles.areaOptionText,
+                    profile?.area === area && { color: colors.primary, fontWeight: '800' }
+                  ]}>{area}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable style={styles.modalCloseBtn} onPress={() => setLocationModalVisible(false)}>
+              <Text style={styles.modalCloseText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingBottom: 100 },
-  greeting: {
-    fontSize: typography.sizes.xxl,
-    fontWeight: typography.weights.bold,
+  safe: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  scrollContent: {
+    paddingBottom: LIST_BOTTOM_PADDING + 40,
+  },
+
+  // ── App Bar ────────────────────────────
+  appBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.ml,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.background,
+  },
+  logoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  brandName: {
+    fontSize: 26,
+    fontWeight: '800',
     color: colors.textPrimary,
-    marginTop: spacing.sm,
+    letterSpacing: -0.5,
+  },
+  brandG: {
+    color: colors.accent,
+  },
+  appBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  locationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radii.chip,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  locationText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  bellBtn: {
+    position: 'relative',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  badge: {
+    position: 'absolute',
+    top: 8,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FF3B30',
+    borderWidth: 1,
+    borderColor: colors.surface,
+  },
+
+  content: {
+    paddingHorizontal: spacing.ml,
+    paddingTop: spacing.sm,
+  },
+
+  // ── Greeting ────────────────────────────
+  greetingWrap: {
+    marginBottom: spacing.xl,
+    paddingTop: spacing.xs,
+  },
+  greeting: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: colors.textPrimary,
+    marginBottom: 4,
+    letterSpacing: -0.5,
+  },
+    greeting2: {
+    fontSize: 26,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginBottom: 4,
+    letterSpacing: -0.5,
   },
   greetingSub: {
     fontSize: typography.sizes.md,
     color: colors.textSecondary,
-    marginTop: spacing.xs,
+    fontWeight: '500',
+  },
+
+  // ── Large Voice Component Box ──────────
+  voiceBoxContainer: {
+    borderRadius: 32,
+    padding: spacing.xl,
+    marginBottom: spacing.xl,
+    alignItems: 'center',
+    overflow: 'hidden',
+    shadowColor: colors.accentDeep,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.15,
+    shadowRadius: 24,
+    elevation: 8,
+  },
+  voiceBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    paddingVertical: spacing.md,
+  },
+  voiceIconContainer: {
+    width: 100,
+    height: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: spacing.lg,
   },
-  searchContainer: { marginBottom: spacing.lg },
-  chipRow: { gap: spacing.sm, paddingBottom: spacing.lg },
-  heroCard: { marginTop: spacing.sm },
+  pulseRing: {
+    position: 'absolute',
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: colors.accent,
+  },
+  micCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#FFC21A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    elevation: 8,
+    borderWidth: 2,
+    borderColor: '#FFF',
+  },
+  voiceTitle: {
+    fontSize: typography.sizes.lg,
+    fontWeight: '700',
+    color: colors.primary,
+    marginBottom: 4,
+  },
+  voiceSubtitle: {
+    fontSize: typography.sizes.sm,
+    color: 'rgba(0,0,0,0.6)',
+    fontWeight: '500',
+  },
+  requestContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: radii.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginTop: spacing.md,
+    width: '100%',
+  },
+  requestInput: {
+    flex: 1,
+    fontSize: typography.sizes.sm,
+    color: colors.textPrimary,
+    fontWeight: '500',
+    minHeight: 36,
+  },
+  sendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: spacing.sm,
+  },
+
+  // ── Promo card ──────────────────────────
+  promoCard: {
+    backgroundColor: colors.accentLight,
+    borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.accentSoft,
+    padding: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  promoIconWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 194, 26, 0.30)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  promoText: { flex: 1 },
+  promoTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    marginBottom: 4,
+  },
+  promoSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    lineHeight: 17,
+    fontWeight: '500',
+  },
+
+  // ── Section headers ─────────────────────
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.ms,
+    marginTop: spacing.xs,
+  },
+  sectionTitle: {
+    fontSize: typography.sizes.lg,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  sectionLink: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '600',
+    color: colors.accent,
+  },
+
+  // ── Category grid ───────────────────────
+  categoriesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+    justifyContent: 'space-between',
+  },
+  catCard: {
+    width: '23%',
+    aspectRatio: 1,
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    shadowColor: colors.textPrimary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xs,
+    gap: 8,
+  },
+  catIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#F7F4EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+
   emptyText: {
     textAlign: 'center',
     color: colors.textTertiary,
     fontSize: typography.sizes.sm,
-    paddingVertical: spacing.lg,
+    marginVertical: spacing.xl,
+  },
+  
+  // ── Modal Styles ────────────────────────
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.card,
+    borderTopRightRadius: radii.card,
+    padding: spacing.xl,
+    maxHeight: '80%',
+  },
+  modalTitle: {
+    fontSize: typography.sizes.lg,
+    fontWeight: '800',
+    color: colors.textPrimary,
+    marginBottom: spacing.md,
+    textAlign: 'center',
+  },
+  areaOption: {
+    paddingVertical: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  areaOptionText: {
+    fontSize: typography.sizes.md,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  modalCloseBtn: {
+    marginTop: spacing.md,
+    backgroundColor: colors.primary,
+    paddingVertical: spacing.md,
+    borderRadius: radii.full,
+    alignItems: 'center',
+  },
+  modalCloseText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+    color: colors.textOnPrimary,
   },
 });

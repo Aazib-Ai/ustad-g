@@ -1,14 +1,18 @@
 /**
- * EmptyState — Illustration + helpful text when no data exists.
- * AGENTS.md Section 17: Illustration + helpful text.
+ * EmptyState — new_design.md §17
+ * Icon in a warm circular bubble, centered layout.
+ * CTA uses yellow primary button style.
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { colors, radii, spacing, typography, TOUCH_TARGET } from '../../theme';
+import { Feather } from '@expo/vector-icons';
+import { colors, radii, shadows, spacing, typography } from '../../theme';
+
+type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
 
 interface EmptyStateProps {
-  icon?: string;
+  iconName?: FeatherIconName;
   title: string;
   message: string;
   actionLabel?: string;
@@ -17,19 +21,26 @@ interface EmptyStateProps {
 }
 
 export default function EmptyState({
-  icon = '📭', title, message, actionLabel, onAction, style,
+  iconName = 'inbox',
+  title,
+  message,
+  actionLabel,
+  onAction,
+  style,
 }: EmptyStateProps) {
   return (
     <View style={[styles.container, style]}>
-      <Text style={styles.icon}>{icon}</Text>
+      <View style={styles.iconBubble}>
+        <Feather name={iconName} size={40} color={colors.accentDeep} />
+      </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
       {actionLabel && onAction && (
         <Pressable
-          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+          style={({ pressed }) => [styles.btn, pressed && styles.btnPressed]}
           onPress={onAction}
         >
-          <Text style={styles.actionText}>{actionLabel}</Text>
+          <Text style={styles.btnText}>{actionLabel}</Text>
         </Pressable>
       )}
     </View>
@@ -37,24 +48,52 @@ export default function EmptyState({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
-  icon: { fontSize: 56, marginBottom: spacing.md },
+  container: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+  },
+  iconBubble: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: colors.accentLight,
+    borderWidth: 1.5,
+    borderColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.lg,
+  },
   title: {
-    fontSize: typography.sizes.xl, fontWeight: typography.weights.bold,
-    color: colors.textPrimary, marginBottom: spacing.sm, textAlign: 'center',
+    fontSize: typography.sizes.xl,
+    fontWeight: '800',
+    color: colors.textPrimary,
+    marginBottom: spacing.sm,
+    textAlign: 'center',
   },
   message: {
-    fontSize: typography.sizes.md, color: colors.textSecondary,
-    textAlign: 'center', lineHeight: 24, marginBottom: spacing.lg,
+    fontSize: typography.sizes.md,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 24,
+    marginBottom: spacing.lg,
+    fontWeight: '500',
   },
-  action: {
-    backgroundColor: colors.accent, borderRadius: radii.md,
-    paddingVertical: 14, paddingHorizontal: spacing.xl,
-    minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center',
+  btn: {
+    backgroundColor: colors.accent,
+    borderRadius: radii.button,
+    paddingVertical: 14,
+    paddingHorizontal: 28,
+    minHeight: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.yellowBtn,
   },
-  actionPressed: { opacity: 0.85 },
-  actionText: {
-    color: colors.textOnAccent, fontSize: typography.sizes.md,
-    fontWeight: typography.weights.bold,
+  btnPressed: { opacity: 0.88 },
+  btnText: {
+    color: colors.primary,
+    fontSize: typography.sizes.md,
+    fontWeight: '800',
   },
 });

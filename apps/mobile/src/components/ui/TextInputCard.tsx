@@ -1,64 +1,142 @@
 /**
- * TextInputCard — Styled text input inside a card surface.
- * Matches reference: rounded input with placeholder, icon support.
+ * TextInputCard — new_design.md §12 (Input cards)
+ *
+ * Spec:
+ *   min-height: 54px
+ *   border-radius: 16px (radii.input)
+ *   background: #FFFFFF
+ *   border: 1px solid #EFE5D4
+ *   padding: 0 14px
  */
 
-import React from 'react';
-import { StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
-import { colors, radii, spacing, typography, shadows, TOUCH_TARGET } from '../../theme';
+import React, { useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  TextInputProps,
+  View,
+  ViewStyle,
+} from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { colors, radii, spacing, typography } from '../../theme';
 
-interface TextInputCardProps extends Omit<TextInputProps, 'style'> {
+type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
+
+interface TextInputCardProps extends TextInputProps {
   label?: string;
-  error?: string;
-  leftIcon?: string;
-  rightIcon?: string;
+  leftIconName?: FeatherIconName;
+  rightIconName?: FeatherIconName;
+  onRightPress?: () => void;
   containerStyle?: ViewStyle;
+  error?: string;
+  /** Show/hide toggle button (for passwords) */
+  isPassword?: boolean;
+  isPasswordVisible?: boolean;
+  onTogglePassword?: () => void;
 }
 
 export default function TextInputCard({
-  label, error, leftIcon, rightIcon, containerStyle, ...inputProps
+  label,
+  leftIconName,
+  rightIconName,
+  onRightPress,
+  containerStyle,
+  error,
+  isPassword,
+  isPasswordVisible,
+  onTogglePassword,
+  ...textInputProps
 }: TextInputCardProps) {
+  const [isFocused, setIsFocused] = useState(false);
+
+  const borderColor = error
+    ? colors.error
+    : isFocused
+    ? colors.accent
+    : colors.border;
+
   return (
-    <View style={[styles.container, containerStyle]}>
+    <View style={[styles.wrapper, containerStyle]}>
       {label && <Text style={styles.label}>{label}</Text>}
-      <View style={[
-        styles.inputWrapper, shadows.sm,
-        error ? styles.inputError : null,
-      ]}>
-        {leftIcon && <Text style={styles.leftIcon}>{leftIcon}</Text>}
+
+      <View style={[styles.container, { borderColor }]}>
+        {leftIconName && (
+          <Feather
+            name={leftIconName}
+            size={18}
+            color={isFocused ? colors.accent : colors.textTertiary}
+            style={styles.leftIcon}
+          />
+        )}
+
         <TextInput
-          style={[styles.input, leftIcon ? styles.inputWithLeft : null]}
+          style={styles.input}
           placeholderTextColor={colors.placeholder}
-          {...inputProps}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          secureTextEntry={isPassword && !isPasswordVisible}
+          {...textInputProps}
         />
-        {rightIcon && <Text style={styles.rightIcon}>{rightIcon}</Text>}
+
+        {/* Password toggle */}
+        {isPassword && onTogglePassword && (
+          <Pressable onPress={onTogglePassword} style={styles.rightBtn} hitSlop={8}>
+            <Feather
+              name={isPasswordVisible ? 'eye-off' : 'eye'}
+              size={18}
+              color={colors.textTertiary}
+            />
+          </Pressable>
+        )}
+
+        {/* Custom right icon */}
+        {rightIconName && !isPassword && (
+          <Pressable onPress={onRightPress} style={styles.rightBtn} hitSlop={8}>
+            <Feather name={rightIconName} size={18} color={colors.textTertiary} />
+          </Pressable>
+        )}
       </View>
+
       {error && <Text style={styles.errorText}>{error}</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { marginBottom: spacing.md },
+  wrapper: { marginBottom: spacing.md },
   label: {
-    fontSize: typography.sizes.sm, fontWeight: typography.weights.semiBold,
-    color: colors.textPrimary, marginBottom: spacing.xs,
+    fontSize: typography.sizes.sm,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    marginBottom: 6,
   },
-  inputWrapper: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: colors.surface, borderRadius: radii.lg,
-    borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: spacing.md, minHeight: TOUCH_TARGET,
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.inputBg,
+    borderWidth: 1,
+    borderRadius: radii.input,         // 16px
+    minHeight: 54,
+    paddingHorizontal: 14,
   },
-  inputError: { borderColor: colors.error },
-  leftIcon: { fontSize: 18, color: colors.textTertiary, marginRight: spacing.sm },
-  rightIcon: { fontSize: 18, color: colors.textTertiary, marginLeft: spacing.sm },
+  leftIcon: { marginRight: 10 },
   input: {
-    flex: 1, fontSize: typography.sizes.md, color: colors.textPrimary,
+    flex: 1,
+    fontSize: typography.sizes.md,
+    color: colors.textPrimary,
     paddingVertical: 14,
+    fontWeight: '500',
   },
-  inputWithLeft: { paddingLeft: 0 },
+  rightBtn: {
+    padding: spacing.xs,
+    marginLeft: spacing.xs,
+  },
   errorText: {
-    fontSize: typography.sizes.xs, color: colors.error, marginTop: spacing.xs,
+    fontSize: typography.sizes.xs,
+    color: colors.error,
+    marginTop: 5,
+    fontWeight: '500',
   },
 });

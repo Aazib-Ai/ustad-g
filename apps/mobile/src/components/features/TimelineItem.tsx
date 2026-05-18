@@ -1,11 +1,16 @@
 /**
- * TimelineItem — Agent trace timeline step.
- * Matches reference AI Chat: step indicator, title, detail, checkmark.
- * Used on Agent Trace screen to show the 6-step workflow.
+ * TimelineItem — new_design.md §Screen 21
+ *
+ * Spec:
+ *   - Yellow dots for completed steps
+ *   - Active: pulsing yellow dot
+ *   - Pending: grey outline dot
+ *   - Feather check icon for completed
  */
 
 import React from 'react';
 import { StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { colors, radii, spacing, typography } from '../../theme';
 
 type TimelineStatus = 'completed' | 'active' | 'pending';
@@ -22,35 +27,47 @@ interface TimelineItemProps {
 export default function TimelineItem({
   step, title, detail, status, isLast, style,
 }: TimelineItemProps) {
-  const dotBg = status === 'completed' ? colors.success
-    : status === 'active' ? colors.accent
+  const isCompleted = status === 'completed';
+  const isActive = status === 'active';
+
+  const dotBg = isCompleted
+    ? colors.accent        // #FFC21A yellow
+    : isActive
+    ? colors.accentSoft    // soft yellow for active
+    : colors.surface;
+
+  const dotBorder = isCompleted
+    ? colors.accent
+    : isActive
+    ? colors.accent
     : colors.border;
-  const dotIcon = status === 'completed' ? '✓' : `${step}`;
+
+  const lineColor = isCompleted ? colors.accent : colors.divider;
 
   return (
     <View style={[styles.container, style]}>
       {/* Left track */}
       <View style={styles.track}>
-        <View style={[styles.dot, { backgroundColor: dotBg }]}>
-          <Text style={[
-            styles.dotText,
-            status === 'completed' && styles.dotTextCompleted,
-          ]}>{dotIcon}</Text>
+        <View style={[
+          styles.dot,
+          { backgroundColor: dotBg, borderColor: dotBorder, borderWidth: isCompleted ? 0 : 1.5 },
+        ]}>
+          {isCompleted ? (
+            <Feather name="check" size={13} color={colors.primary} />
+          ) : (
+            <Text style={[styles.dotNum, { color: isActive ? colors.accentDeep : colors.textTertiary }]}>
+              {step}
+            </Text>
+          )}
         </View>
-        {!isLast && (
-          <View style={[
-            styles.line,
-            { backgroundColor: status === 'completed' ? colors.success : colors.borderLight },
-          ]} />
-        )}
+        {!isLast && <View style={[styles.line, { backgroundColor: lineColor }]} />}
       </View>
 
       {/* Content */}
       <View style={styles.content}>
-        <Text style={[
-          styles.title,
-          status === 'pending' && styles.titlePending,
-        ]}>{title}</Text>
+        <Text style={[styles.title, !isCompleted && !isActive && styles.titlePending]}>
+          {title}
+        </Text>
         {detail && <Text style={styles.detail}>{detail}</Text>}
       </View>
     </View>
@@ -61,23 +78,35 @@ const styles = StyleSheet.create({
   container: { flexDirection: 'row', minHeight: 56 },
   track: { alignItems: 'center', marginRight: spacing.md, width: 28 },
   dot: {
-    width: 28, height: 28, borderRadius: 14,
-    alignItems: 'center', justifyContent: 'center',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  dotText: {
-    fontSize: typography.sizes.xs, fontWeight: typography.weights.bold,
-    color: colors.textOnAccent,
+  dotNum: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
   },
-  dotTextCompleted: { color: '#FFFFFF', fontSize: 14 },
-  line: { width: 2, flex: 1, marginVertical: spacing.xxs },
+  line: {
+    width: 2,
+    flex: 1,
+    marginVertical: 3,
+    borderRadius: 1,
+  },
   content: { flex: 1, paddingBottom: spacing.md },
   title: {
-    fontSize: typography.sizes.sm, fontWeight: typography.weights.semiBold,
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
     color: colors.textPrimary,
+    marginTop: 3,
   },
   titlePending: { color: colors.textTertiary },
   detail: {
-    fontSize: typography.sizes.xs, color: colors.textSecondary,
-    marginTop: spacing.xxs,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginTop: 4,
+    fontWeight: '500',
+    lineHeight: 17,
   },
 });

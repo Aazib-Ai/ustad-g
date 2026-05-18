@@ -13,6 +13,7 @@ export default function LoginRoute() {
   return (
     <LoginScreen
       onNavigateToSignup={() => router.push('/(auth)/register')}
+      onNavigateToForgotPassword={() => router.push('/(auth)/forgot-password')}
     />
   );
 }

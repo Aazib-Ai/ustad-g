@@ -4,20 +4,38 @@
     "slug": "ustad-g",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./src/assets/images/logo-icon-yellow.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "splash": {
+      "image": "./src/assets/images/logo-icon-dark.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F7F4EC"
+    },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.ustadg.app"
+      "bundleIdentifier": "com.ustadg.app",
+      "icon": "./src/assets/images/logo-icon-yellow.png",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Ustad G needs microphone access to take voice service requests in Urdu and English."
+      }
     },
     "android": {
-      "package": "com.ustadg.app"
+      "package": "com.ustadg.app",
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "foregroundImage": "./src/assets/images/logo-icon-yellow.png",
+        "backgroundColor": "#FFC21A"
+      },
+      "permissions": ["android.permission.RECORD_AUDIO"]
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./src/assets/images/logo-icon-yellow.png"
     },
     "plugins": [
-      ["expo-router", { "root": "src/app" }]
+      ["expo-router", { "root": "src/app" }],
+      ["expo-av", { "microphonePermission": "Ustad G needs microphone access to take voice service requests in Urdu and English." }]
     ],
     "scheme": "ustadg",
     "experiments": {

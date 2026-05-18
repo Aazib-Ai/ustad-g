@@ -1,11 +1,21 @@
 /**
- * SecondaryButton — Outlined button for secondary actions.
- * Matches reference: border, transparent bg, dark text.
+ * SecondaryButton — new_design.md §11
+ *
+ * Spec:
+ *   height: 50px
+ *   border-radius: 16px
+ *   background: #FFFFFF
+ *   border: 1px solid #EFE5D4
+ *   color: #0B0B0B
+ *   font-weight: 700
  */
 
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
-import { colors, radii, spacing, typography, TOUCH_TARGET } from '../../theme';
+import { Feather } from '@expo/vector-icons';
+import { colors, radii, typography } from '../../theme';
+
+type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
 
 interface SecondaryButtonProps {
   title: string;
@@ -13,13 +23,19 @@ interface SecondaryButtonProps {
   loading?: boolean;
   disabled?: boolean;
   style?: ViewStyle;
-  icon?: string;
-  /** Use accent color for border + text */
+  iconName?: FeatherIconName;
+  /** Use yellow accent border + text */
   accent?: boolean;
 }
 
 export default function SecondaryButton({
-  title, onPress, loading, disabled, style, icon, accent,
+  title,
+  onPress,
+  loading,
+  disabled,
+  style,
+  iconName,
+  accent,
 }: SecondaryButtonProps) {
   const borderColor = accent ? colors.accent : colors.border;
   const textColor = accent ? colors.accent : colors.textPrimary;
@@ -27,7 +43,7 @@ export default function SecondaryButton({
   return (
     <Pressable
       style={({ pressed }) => [
-        styles.button,
+        styles.btn,
         { borderColor },
         pressed && styles.pressed,
         (disabled || loading) && styles.disabled,
@@ -40,8 +56,8 @@ export default function SecondaryButton({
         <ActivityIndicator color={textColor} size="small" />
       ) : (
         <>
-          {icon && <Text style={[styles.icon, { color: textColor }]}>{icon}</Text>}
-          <Text style={[styles.text, { color: textColor }]}>{title}</Text>
+          {iconName && <Feather name={iconName} size={18} color={textColor} />}
+          <Text style={[styles.label, { color: textColor }]}>{title}</Text>
         </>
       )}
     </Pressable>
@@ -49,14 +65,23 @@ export default function SecondaryButton({
 }
 
 const styles = StyleSheet.create({
-  button: {
-    borderWidth: 1.5, borderRadius: radii.md,
-    paddingVertical: 14, paddingHorizontal: spacing.lg,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    minHeight: TOUCH_TARGET, gap: spacing.sm, backgroundColor: 'transparent',
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 50,
+    borderRadius: radii.button,  // 16px
+    paddingHorizontal: 24,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.4 },
-  icon: { fontSize: 18 },
-  text: { fontSize: typography.sizes.md, fontWeight: typography.weights.semiBold },
+  label: {
+    fontSize: typography.sizes.md,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
 });

@@ -4,23 +4,34 @@
  * Root layout — the top-level Expo Router layout.
  *
  * Responsibilities:
- *   1. Initialize auth state (Zustand store)
- *   2. Show splash screen while loading
- *   3. Provide global navigation structure (Stack)
- *   4. Auth guard: redirect unauthenticated users to (auth)
- *   5. Set global theme (status bar, background)
+ *   1. Load Inter font family (design.md §6)
+ *   2. Initialize auth state (Zustand store)
+ *   3. Show branded splash screen while loading
+ *   4. Provide global navigation structure (Stack)
+ *   5. Auth guard: redirect unauthenticated users to (auth)
+ *   6. Set global theme (status bar, background)
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
+import * as Font from 'expo-font';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  Inter_800ExtraBold,
+} from '@expo-google-fonts/inter';
 import { useAuthStore } from '../store/authStore';
 import { validateMobileEnv, devCheckNoServerSecrets } from '../lib/env';
-import { colors } from '../theme';
+import { colors, spacing, typography, ThemeProvider } from '../theme';
+import LogoImage from '../components/ui/LogoImage';
 
 export default function RootLayout() {
   const { initialize, isInitialized, isLoading } = useAuthStore();
+  const [fontsLoaded, setFontsLoaded] = useState(false);
 
   useEffect(() => {
     // Security checks (dev only)
@@ -29,22 +40,36 @@ export default function RootLayout() {
       devCheckNoServerSecrets();
     }
 
-    // Initialize auth
-    initialize();
+    // Load fonts + initialize auth in parallel
+    Promise.all([
+      Font.loadAsync({
+        Inter_400Regular,
+        Inter_500Medium,
+        Inter_600SemiBold,
+        Inter_700Bold,
+        Inter_800ExtraBold,
+      }),
+      initialize(),
+    ]).then(() => {
+      setFontsLoaded(true);
+    }).catch((err) => {
+      console.warn('Font/Auth init error:', err);
+      setFontsLoaded(true); // Continue with system fonts as fallback
+    });
   }, []);
 
-  // Show splash while initializing
-  if (!isInitialized || isLoading) {
+  // Show branded splash while initializing fonts and auth state
+  if (!fontsLoaded || !isInitialized) {
     return (
       <View style={styles.splash}>
         <StatusBar style="dark" />
-        <ActivityIndicator size="large" color={colors.accent} />
+        <LogoImage variant="primary" style={styles.splashWordmark} />
       </View>
     );
   }
 
   return (
-    <>
+    <ThemeProvider>
       <StatusBar style="dark" />
       <Stack
         screenOptions={{
@@ -79,7 +104,7 @@ export default function RootLayout() {
         />
         <Stack.Screen
           name="booking-confirmation"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+          options={{ presentation: 'modal', animation: 'slide_from_bottom', gestureEnabled: false }}
         />
         <Stack.Screen
           name="booking-detail"
@@ -97,8 +122,12 @@ export default function RootLayout() {
           name="provider-portal"
           options={{ animation: 'slide_from_right' }}
         />
+        <Stack.Screen
+          name="service-browse"
+          options={{ animation: 'slide_from_right' }}
+        />
       </Stack>
-    </>
+    </ThemeProvider>
   );
 }
 
@@ -108,5 +137,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  splashIcon: {
+    marginBottom: spacing.md,
+  },
+  splashWordmark: {
+    marginBottom: spacing.xl,
+  },
+  splashSpinner: {
+    marginTop: spacing.lg,
   },
 });

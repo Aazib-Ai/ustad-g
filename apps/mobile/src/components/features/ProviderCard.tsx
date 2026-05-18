@@ -1,13 +1,29 @@
 /**
- * ProviderCard — Provider card with avatar, rating, distance, trust score.
- * Matches reference: white card, avatar circle, star rating, metric pills, CTA.
+ * ProviderCard — new_design.md §Screen 4 & §14 (Provider card component)
+ *
+ * Always shows:
+ *   - Avatar (initial circle in yellow)
+ *   - Verified badge (yellow checkmark)
+ *   - Business name + service type
+ *   - Rating (star) + distance + trust score
+ *   - Price from
+ *   - "View Details" button
+ *
+ * Recommended card: yellow 2px border + "Recommended" badge (new_design.md §Screen 4)
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { colors, radii, shadows, spacing, typography } from '../../theme';
-import MetricPill from '../ui/MetricPill';
+import { Feather } from '@expo/vector-icons';
+import {
+  colors,
+  radii,
+  shadows,
+  spacing,
+  typography,
+} from '../../theme';
 import TrustScoreBadge from './TrustScoreBadge';
+import { Image } from 'react-native';
 
 interface ProviderCardProps {
   businessName: string;
@@ -18,30 +34,52 @@ interface ProviderCardProps {
   area: string;
   verified: boolean;
   trustScore: number;
+  priceFrom?: number;
+  profileImageUrl?: string;
+  onTimeRate?: number;
+  cancellationRate?: number;
   onPress: () => void;
+  recommended?: boolean;
   style?: ViewStyle;
 }
 
 export default function ProviderCard({
   businessName, categoryName, rating, completedJobs,
-  distance, area, verified, trustScore, onPress, style,
+  distance, area, verified, trustScore, priceFrom,
+  profileImageUrl, onTimeRate = 95, cancellationRate = 2,
+  onPress, recommended, style,
 }: ProviderCardProps) {
   return (
     <Pressable
       style={({ pressed }) => [
-        styles.card, shadows.md,
+        styles.card,
+        shadows.md,
+        recommended && styles.recommended,
         pressed && styles.pressed,
         style,
       ]}
       onPress={onPress}
     >
-      <View style={styles.header}>
+      {/* ── Recommended badge ──────────────────────────────── */}
+      {recommended && (
+        <View style={styles.recBadge}>
+          <Feather name="award" size={11} color={colors.primary} />
+          <Text style={styles.recBadgeText}>Recommended</Text>
+        </View>
+      )}
+
+      {/* ── Header row ─────────────────────────────────────── */}
+      <View style={styles.headerRow}>
         {/* Avatar */}
         <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{businessName.charAt(0)}</Text>
+          {profileImageUrl ? (
+            <Image source={{ uri: profileImageUrl }} style={styles.avatarImage} />
+          ) : (
+            <Text style={styles.avatarText}>{businessName.charAt(0)}</Text>
+          )}
           {verified && (
-            <View style={styles.verifiedBadge}>
-              <Text style={styles.verifiedIcon}>✓</Text>
+            <View style={styles.verifiedDot}>
+              <Feather name="check" size={9} color={colors.primary} />
             </View>
           )}
         </View>
@@ -50,27 +88,47 @@ export default function ProviderCard({
         <View style={styles.info}>
           <Text style={styles.name} numberOfLines={1}>{businessName}</Text>
           <Text style={styles.category}>{categoryName}</Text>
+          {/* Rating row */}
           <View style={styles.ratingRow}>
-            <Text style={styles.star}>★</Text>
-            <Text style={styles.ratingValue}>{rating.toFixed(1)}</Text>
+            <Feather name="star" size={12} color={colors.accent} />
+            <Text style={styles.ratingVal}>{rating.toFixed(1)}</Text>
             <Text style={styles.ratingCount}>({completedJobs})</Text>
             {distance && (
               <>
                 <Text style={styles.dot}>•</Text>
-                <Text style={styles.distance}>{distance}</Text>
+                <Feather name="map-pin" size={11} color={colors.textTertiary} />
+                <Text style={styles.distanceText}>{distance}</Text>
               </>
             )}
           </View>
         </View>
 
-        {/* Trust Score */}
+        {/* Trust score */}
         <TrustScoreBadge score={trustScore} size="sm" />
       </View>
 
-      {/* Metrics Row */}
-      <View style={styles.metrics}>
-        <MetricPill icon="📍" label={area} variant="subtle" />
-        <MetricPill value={`${completedJobs}+`} label="Jobs done" variant="accent" />
+      <View style={styles.statsRow}>
+        <View style={styles.statItem}>
+          <Feather name="clock" size={12} color={colors.success} />
+          <Text style={styles.statText}>{onTimeRate}% On Time</Text>
+        </View>
+        <View style={styles.statItem}>
+          <Feather name="x-circle" size={12} color={colors.error} />
+          <Text style={styles.statText}>{cancellationRate}% Cancellation</Text>
+        </View>
+      </View>
+
+      {/* ── Footer row ─────────────────────────────────────── */}
+      <View style={styles.footerRow}>
+        <View>
+          {priceFrom && (
+            <Text style={styles.price}>From PKR {priceFrom.toLocaleString()}</Text>
+          )}
+          <Text style={styles.area}>{area}</Text>
+        </View>
+        <Pressable style={styles.viewBtn} onPress={onPress}>
+          <Text style={styles.viewBtnText}>View Details</Text>
+        </Pressable>
       </View>
     </Pressable>
   );
@@ -78,45 +136,161 @@ export default function ProviderCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: colors.surface, borderRadius: radii.xl,
-    padding: spacing.lg, marginBottom: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: 24,
+    borderWidth: 0,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    shadowColor: colors.textPrimary,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 4,
   },
-  pressed: { opacity: 0.95, transform: [{ scale: 0.99 }] },
-  header: { flexDirection: 'row', alignItems: 'center' },
+  recommended: {
+    borderWidth: 2,
+    borderColor: colors.accent,
+  },
+  pressed: { opacity: 0.95, transform: [{ scale: 0.98 }] },
+
+  // Recommended badge
+  recBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    backgroundColor: colors.accent,
+    borderRadius: radii.chip,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginBottom: spacing.sm,
+  },
+  recBadgeText: {
+    fontSize: typography.sizes.xxs,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+
+  // Header
+  headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
   avatar: {
-    width: 52, height: 52, borderRadius: 26, backgroundColor: colors.accentLight,
-    alignItems: 'center', justifyContent: 'center', marginRight: spacing.md,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.accentLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    borderWidth: 1,
+    borderColor: colors.accentSoft,
+  },
+  avatarImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
   },
   avatarText: {
-    fontSize: typography.sizes.xl, fontWeight: typography.weights.bold,
-    color: colors.accent,
+    fontSize: typography.sizes.xxl,
+    fontWeight: '800',
+    color: colors.accentDeep,
   },
-  verifiedBadge: {
-    position: 'absolute', bottom: -2, right: -2,
-    width: 20, height: 20, borderRadius: 10,
-    backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 2, borderColor: colors.surface,
+  verifiedDot: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: colors.surface,
   },
-  verifiedIcon: { fontSize: 10, color: colors.textOnAccent, fontWeight: '800' },
   info: { flex: 1 },
   name: {
-    fontSize: typography.sizes.md, fontWeight: typography.weights.bold,
-    color: colors.textPrimary, marginBottom: 2,
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    marginBottom: 2,
   },
   category: {
-    fontSize: typography.sizes.xs, color: colors.textSecondary,
-    marginBottom: spacing.xs,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginBottom: 5,
+    fontWeight: '500',
   },
-  ratingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xxs },
-  star: { fontSize: 14, color: colors.accent },
-  ratingValue: {
-    fontSize: typography.sizes.sm, fontWeight: typography.weights.bold,
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    flexWrap: 'wrap',
+  },
+  ratingVal: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
     color: colors.textPrimary,
   },
-  ratingCount: { fontSize: typography.sizes.xs, color: colors.textTertiary },
-  dot: { fontSize: 12, color: colors.textTertiary, marginHorizontal: spacing.xxs },
-  distance: { fontSize: typography.sizes.xs, color: colors.textSecondary },
-  metrics: {
-    flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md,
+  ratingCount: { fontSize: typography.sizes.xxs, color: colors.textTertiary },
+  dot: { fontSize: 10, color: colors.textTertiary },
+  distanceText: { fontSize: typography.sizes.xxs, color: colors.textSecondary },
+  
+  // Stats
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.sm,
+    paddingHorizontal: 4,
+  },
+  statItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.background,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+  },
+  statText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+
+  // Footer
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  price: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    marginBottom: 2,
+  },
+  area: {
+    fontSize: typography.sizes.xs,
+    color: colors.textTertiary,
+    fontWeight: '500',
+  },
+  viewBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radii.chip,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewBtnText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
+    color: colors.primary,
   },
 });

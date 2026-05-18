@@ -68,7 +68,7 @@ export default function AgentTraceScreen() {
     return (
       <AppScreen>
         <AppHeader title="Agent Trace" onBack={() => router.back()} />
-        <EmptyState icon="🤖" title="No trace data" message="Agent trace will appear here after an AI workflow runs." />
+        <EmptyState iconName="cpu" title="No trace data" message="Agent trace will appear here after an AI workflow runs." />
       </AppScreen>
     );
   }

@@ -38,7 +38,8 @@ export interface AuthState {
 
   // Actions
   initialize: () => Promise<void>;
-  signUp: (email: string, password: string) => Promise<{ error: string | null }>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<{ error: string | null }>;
+  verifyOtp: (email: string, token: string, type: 'signup' | 'recovery') => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   loadProfile: () => Promise<void>;
@@ -114,11 +115,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   // ─── Sign Up ─────────────────────────────────────────────────────
 
-  signUp: async (email, password) => {
+  signUp: async (email, password, fullName) => {
     console.log('[STORE] signUp action called');
     set({ isLoading: true, error: null });
 
-    const result = await authService.signUp(email, password);
+    const result = await authService.signUp(email, password, fullName);
 
     console.log('[STORE] signUp result — error:', result.error ?? 'none');
     console.log('[STORE] signUp result — data:', result.data ? 'present' : 'null');
@@ -152,6 +153,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     console.log('[STORE] signUp returning success (error: null)');
+    return { error: null };
+  },
+
+  // ─── Verify OTP ──────────────────────────────────────────────────
+
+  verifyOtp: async (email, token, type) => {
+    set({ isLoading: true, error: null });
+    const result = await authService.verifyOtp(email, token, type);
+    
+    if (result.error) {
+      set({ isLoading: false, error: result.error });
+      return { error: result.error };
+    }
+
+    if (result.data?.user) {
+      set({ user: result.data.user, session: result.data.session });
+      // If it's a signup OTP and we have a session, load the profile
+      if (type === 'signup') {
+        const { data: profile } = await profileService.getProfile(result.data.user.id);
+        if (profile) set({ profile });
+      }
+    }
+
+    set({ isLoading: false });
     return { error: null };
   },
 

@@ -11,3 +11,6 @@ export { default as TimelineItem } from './TimelineItem';
 export { default as ActionCard } from './ActionCard';
 export { default as BottomTabBar } from './BottomTabBar';
 export type { TabId } from './BottomTabBar';
+export { default as AgentTraceLog } from './AgentTraceLog';
+export type { TraceStep } from './AgentTraceLog';
+export { default as ChatProviderCard } from './ChatProviderCard';

@@ -29,15 +29,19 @@ export default function SectionHeader({ title, actionLabel, onAction, style }: S
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    marginBottom: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.ms,
   },
   title: {
-    fontSize: typography.sizes.lg, fontWeight: typography.weights.bold,
+    fontSize: typography.sizes.xl,
+    fontWeight: '700',
     color: colors.textPrimary,
   },
   action: {
-    fontSize: typography.sizes.sm, fontWeight: typography.weights.semiBold,
-    color: colors.accent,
+    fontSize: typography.sizes.sm,
+    fontWeight: '600',
+    color: colors.accent,   // #FFC21A golden yellow
   },
 });

@@ -8,7 +8,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { AppScreen, AppHeader, PrimaryButton, SecondaryButton } from '../components/ui';
 import { TrustScoreBadge } from '../components/features';
 import { getBookingById, cancelBooking, BookingWithProvider } from '../services/bookings';
-import { colors, radii, shadows, spacing, typography } from '../theme';
+import { colors, radii, spacing, typography, shadows, statusColors as themeStatusColors } from '../theme';
 
 export default function BookingDetailScreen() {
   const router = useRouter();
@@ -57,11 +57,11 @@ export default function BookingDetailScreen() {
     ]);
   };
 
-  const statusColors: Record<string, { bg: string; text: string }> = {
-    confirmed: { bg: colors.successLight, text: colors.success },
-    completed: { bg: colors.accentLight, text: colors.accentDark },
-    cancelled: { bg: '#FFF2F0', text: colors.error },
-    pending: { bg: '#FFF8E1', text: '#F57F17' },
+  const localStatusColors: Record<string, { bg: string; text: string }> = {
+    confirmed: { bg: themeStatusColors.confirmed.bg, text: themeStatusColors.confirmed.text },
+    completed: { bg: themeStatusColors.completed.bg, text: themeStatusColors.completed.text },
+    cancelled: { bg: themeStatusColors.cancelled.bg, text: themeStatusColors.cancelled.text },
+    pending: { bg: themeStatusColors.pending.bg, text: themeStatusColors.pending.text },
   };
 
   if (loading) {
@@ -71,7 +71,7 @@ export default function BookingDetailScreen() {
     return <AppScreen><AppHeader title="Booking Details" onBack={() => router.back()} /><Text style={{ textAlign: 'center', color: colors.textSecondary, marginTop: spacing.xxxl }}>Booking not found.</Text></AppScreen>;
   }
 
-  const sc = statusColors[booking.status] || statusColors.pending;
+  const sc = localStatusColors[booking.status] || localStatusColors.pending;
   const prov = booking.providers;
 
   return (

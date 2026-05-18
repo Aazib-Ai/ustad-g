@@ -24,11 +24,18 @@ export interface AuthResult<T> {
  */
 export async function signUp(
   email: string,
-  password: string
+  password: string,
+  fullName?: string
 ): Promise<AuthResult<{ user: User | null; session: Session | null }>> {
   try {
     console.log('[AUTH] signUp called with email:', email);
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: fullName
+        ? { data: { full_name: fullName } }
+        : undefined,
+    });
 
     console.log('[AUTH] signUp response — error:', error?.message ?? 'none');
     console.log('[AUTH] signUp response — user:', data?.user?.id ?? 'null');
@@ -126,6 +133,25 @@ export async function getSession(): Promise<AuthResult<Session>> {
   }
 }
 
+/**
+ * Verify an OTP.
+ */
+export async function verifyOtp(
+  email: string,
+  token: string,
+  type: 'signup' | 'recovery' | 'magiclink'
+): Promise<AuthResult<{ session: Session | null; user: User | null }>> {
+  try {
+    const { data, error } = await supabase.auth.verifyOtp({ email, token, type });
+    if (error) {
+      return { data: null, error: formatAuthError(error) };
+    }
+    return { data: { session: data.session, user: data.user }, error: null };
+  } catch (e) {
+    return { data: null, error: 'Invalid OTP. Please try again.' };
+  }
+}
+
 // ─── Error Formatting ────────────────────────────────────────────────
 
 /**
@@ -134,25 +160,58 @@ export async function getSession(): Promise<AuthResult<Session>> {
  */
 function formatAuthError(error: AuthError): string {
   const message = error.message.toLowerCase();
+  const status  = error.status;
 
-  if (message.includes('invalid login credentials')) {
-    return 'Invalid email or password. Please try again.';
+  // ── Sign-in errors ────────────────────────────────────────────
+  if (message.includes('invalid login credentials') || status === 400) {
+    return 'Invalid email or password. Please check and try again.';
   }
   if (message.includes('email not confirmed')) {
-    return 'Please check your email and confirm your account.';
-  }
-  if (message.includes('user already registered')) {
-    return 'An account with this email already exists. Try signing in.';
-  }
-  if (message.includes('password')) {
-    return 'Password must be at least 6 characters long.';
-  }
-  if (message.includes('rate limit')) {
-    return 'Too many attempts. Please wait a moment and try again.';
-  }
-  if (message.includes('network')) {
-    return 'Network error. Please check your connection and try again.';
+    return 'Your email is not confirmed yet. Please check your inbox.';
   }
 
+  // ── Sign-up errors ────────────────────────────────────────────
+  if (
+    message.includes('user already registered') ||
+    message.includes('already registered') ||
+    message.includes('already been registered') ||
+    message.includes('email already in use') ||
+    message.includes('duplicate') ||
+    status === 422
+  ) {
+    return 'An account with this email already exists. Try signing in instead.';
+  }
+
+  // ── Password errors ───────────────────────────────────────────
+  if (message.includes('password') && message.includes('weak')) {
+    return 'Password is too weak. Please use a stronger password.';
+  }
+  if (message.includes('password')) {
+    return 'Password must be at least 8 characters with uppercase, number, and special character.';
+  }
+
+  // ── Rate limiting ─────────────────────────────────────────────
+  if (message.includes('rate limit') || message.includes('too many') || status === 429) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+
+  // ── Network / server ──────────────────────────────────────────
+  if (message.includes('network') || message.includes('fetch') || message.includes('failed to fetch')) {
+    return 'Network error. Please check your internet connection and try again.';
+  }
+  if (status && status >= 500) {
+    return 'Server error. Please try again in a moment.';
+  }
+
+  // ── Session / token ───────────────────────────────────────────
+  if (message.includes('token') || message.includes('session')) {
+    return 'Your session has expired or the token is invalid. Please try again.';
+  }
+  
+  if (message.includes('otp')) {
+    return 'Invalid or expired OTP. Please try again.';
+  }
+
+  // ── Fallback ──────────────────────────────────────────────────
   return 'Something went wrong. Please try again.';
 }

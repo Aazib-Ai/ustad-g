@@ -10,6 +10,7 @@ export { default as LoginScreen } from './LoginScreen';
 export { default as SignupScreen } from './SignupScreen';
 export { default as RoleSelectionScreen } from './RoleSelectionScreen';
 export { default as ProfileSetupScreen } from './ProfileSetupScreen';
+export { default as OtpVerificationScreen } from './OtpVerificationScreen';
 
 // Tab screens
 export { default as HomeScreen } from './HomeScreen';

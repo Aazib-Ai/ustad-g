@@ -5,6 +5,8 @@
  * Body: { action: "geocode"|"reverse"|"distance", ...params }
  */
 
+declare const Deno: any;
+
 import { handleCors, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { getUser } from '../_shared/auth.ts';
 import { geocode, calculateDistances, ISLAMABAD_AREAS } from '../_shared/geocode.ts';

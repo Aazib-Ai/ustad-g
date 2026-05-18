@@ -1,11 +1,11 @@
 /**
- * ErrorState — Error message with retry button.
- * AGENTS.md Section 17: Friendly message + suggested action + retry button.
+ * ErrorState — Error message with pill-shaped retry button.
+ * AGENTS.md §17: Friendly message + suggested action + retry button.
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { colors, radii, spacing, typography, TOUCH_TARGET } from '../../theme';
+import { colors, buttonStyles, spacing, typography, TOUCH_TARGET } from '../../theme';
 
 interface ErrorStateProps {
   message?: string;
@@ -42,9 +42,7 @@ const styles = StyleSheet.create({
     textAlign: 'center', marginBottom: spacing.lg, lineHeight: 24,
   },
   retry: {
-    backgroundColor: colors.primary, borderRadius: radii.md,
-    paddingVertical: 14, paddingHorizontal: spacing.xl,
-    minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center',
+    ...buttonStyles.primary,
   },
   retryPressed: { opacity: 0.85 },
   retryText: {
