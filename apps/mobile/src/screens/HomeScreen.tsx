@@ -35,6 +35,8 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { ProviderCard } from '../components/features';
 import LogoImage from '../components/ui/LogoImage';
+import AuthGateModal from '../components/ui/AuthGateModal';
+import LockedHeader from '../components/ui/LockedHeader';
 import { useAuthStore } from '../store/authStore';
 import { getTopProviders } from '../services/providers';
 import {
@@ -62,7 +64,8 @@ const CATEGORIES = [
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { profile, user, loadProfile, updateProfile } = useAuthStore();
+  const { profile, user, session, loadProfile, updateProfile } = useAuthStore();
+  const isGuest = !session;
 
   // Reload profile from Supabase on mount to ensure fresh data
   useEffect(() => {
@@ -74,8 +77,8 @@ export default function HomeScreen() {
   const rawName =
     profile?.full_name ||
     user?.user_metadata?.full_name ||
-    (user?.email ? user.email.split('@')[0] : 'User');
-  const firstName = rawName.split(' ')[0];
+    (user?.email ? user.email.split('@')[0] : 'Guest');
+  const firstName = isGuest ? 'there' : rawName.split(' ')[0];
 
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -137,17 +140,49 @@ export default function HomeScreen() {
       ])
     ).start();
 
-    getTopProviders(4).then((r) => {
-      if (r.data) {
-        const sorted = (r.data as Provider[]).sort((a, b) => b.trust_score - a.trust_score);
-        setProviders(sorted);
+    // Skip fetching providers for guests — they see a sign-in prompt instead
+    if (isGuest) { setLoading(false); return; }
+
+    const loadProviders = async () => {
+      try {
+        const r = await getTopProviders(4);
+        if (r.data && r.data.length > 0) {
+          const sorted = (r.data as Provider[]).sort((a, b) => b.trust_score - a.trust_score);
+          setProviders(sorted);
+        } else {
+          // Fallback: try loading without status filter
+          console.log('[Home] No "available" providers, trying all...');
+          const { data } = await supabase
+            .from('providers')
+            .select('*, service_categories(name, slug, icon)')
+            .order('trust_score', { ascending: false })
+            .limit(4);
+          if (data && data.length > 0) {
+            setProviders(data as Provider[]);
+          }
+        }
+      } catch (e) {
+        console.warn('[Home] Provider load error:', e);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
-    });
-  }, []);
+    };
+    loadProviders();
+  }, [isGuest]);
+
+  // Auth gate modal state
+  const [gateVisible, setGateVisible] = useState(false);
+  const [gateAction, setGateAction] = useState('');
+
+  /** Show themed login/signup modal for guest users */
+  const showGuestPrompt = (action: string) => {
+    setGateAction(action);
+    setGateVisible(true);
+  };
 
   const handleRequestSubmit = () => {
     if (requestText.trim()) {
+      if (isGuest) { showGuestPrompt('use the AI assistant'); return; }
       router.push(`/(tabs)/chat?initialText=${encodeURIComponent(requestText.trim())}`);
       setRequestText('');
     }
@@ -155,34 +190,50 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ── App Bar ───────────────────────────────────────────── */}
-      <View style={styles.appBar}>
-        <View style={styles.logoRow}>
-          <LogoImage variant="icon-dark" width={52} height={52} />
-          <Text style={styles.brandName}>
-            Ustad<Text style={styles.brandG}> G</Text>
-          </Text>
-        </View>
+      <LockedHeader
+        title="Ustad G"
+        showBack={false}
+        showBell={true}
+        onBellPress={() => {
+          if (isGuest) showGuestPrompt('view notifications');
+        }}
+        rightElement={
+          <View style={styles.appBarRight}>
+            {/* Location pill */}
+            <Pressable
+              style={styles.locationPill}
+              onPress={() => {
+                if (isGuest) {
+                  showGuestPrompt('set your location');
+                } else {
+                  setLocationModalVisible(true);
+                }
+              }}
+            >
+              <Feather name="map-pin" size={12} color={colors.textSecondary} />
+              <Text style={styles.locationText}>{profile?.area || 'Select Area'}</Text>
+              <Feather name="chevron-down" size={12} color={colors.textSecondary} />
+            </Pressable>
 
-        <View style={styles.appBarRight}>
-          {/* Location pill */}
-          <Pressable style={styles.locationPill} onPress={() => setLocationModalVisible(true)}>
-            <Feather name="map-pin" size={12} color={colors.textSecondary} />
-            <Text style={styles.locationText}>{profile?.area || 'Islamabad, G-13'}</Text>
-            <Feather name="chevron-down" size={12} color={colors.textSecondary} />
-          </Pressable>
-
-          {/* Bell button */}
-          <Pressable style={styles.bellBtn}>
-            <Feather name="bell" size={20} color={colors.textPrimary} />
-            <View style={styles.badge} />
-          </Pressable>
-        </View>
-      </View>
+            {/* Bell button */}
+            <Pressable
+              style={styles.bellBtn}
+              onPress={() => {
+                if (isGuest) showGuestPrompt('view notifications');
+              }}
+            >
+              <Feather name="bell" size={18} color={colors.textPrimary} />
+              <View style={styles.badge} />
+            </Pressable>
+          </View>
+        }
+      />
 
       <ScrollView
+        style={{ backgroundColor: colors.background }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
@@ -212,7 +263,10 @@ export default function HomeScreen() {
 
             <Pressable 
               style={styles.voiceBox}
-              onPress={() => router.push('/(tabs)/chat')}
+              onPress={() => {
+                if (isGuest) { showGuestPrompt('use the AI assistant'); return; }
+                router.push('/(tabs)/chat');
+              }}
             >
               <View style={styles.voiceIconContainer}>
                 <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulseAnim }], opacity: pulseOpacity }]} />
@@ -275,12 +329,65 @@ export default function HomeScreen() {
           {/* ── Top Rated Providers ───────────────────────────── */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Top Rated</Text>
-            <Pressable>
-              <Text style={styles.sectionLink}>See All</Text>
-            </Pressable>
+            {!isGuest && (
+              <Pressable>
+                <Text style={styles.sectionLink}>See All</Text>
+              </Pressable>
+            )}
           </View>
 
-          {loading ? (
+          {isGuest ? (
+            /* ── Guest sign-in prompt (replaces provider list) ── */
+            <View style={{
+              backgroundColor: colors.surface,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 28,
+              alignItems: 'center',
+              marginBottom: spacing.lg,
+              ...shadows.sm,
+            }}>
+              <View style={{
+                width: 56, height: 56, borderRadius: 28,
+                backgroundColor: colors.accentLight,
+                alignItems: 'center', justifyContent: 'center',
+                marginBottom: 14, borderWidth: 1.5, borderColor: colors.accentSoft,
+              }}>
+                <Feather name="users" size={24} color={colors.accent} />
+              </View>
+              <Text style={{
+                fontSize: 17, fontWeight: '800', color: colors.textPrimary,
+                marginBottom: 6, textAlign: 'center',
+              }}>Sign in to view providers</Text>
+              <Text style={{
+                fontSize: 13, fontWeight: '500', color: colors.textSecondary,
+                textAlign: 'center', lineHeight: 19, marginBottom: 20,
+              }}>Create an account or sign in to discover top-rated service providers in your area.</Text>
+              <Pressable
+                style={{
+                  flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                  gap: 8, backgroundColor: colors.primary, borderRadius: 999,
+                  paddingVertical: 13, width: '100%', marginBottom: 8, ...shadows.md,
+                }}
+                onPress={() => router.push('/(auth)/login')}
+              >
+                <Feather name="log-in" size={15} color="#FFFFFF" />
+                <Text style={{ fontSize: 15, fontWeight: '800', color: '#FFFFFF' }}>Sign In</Text>
+              </Pressable>
+              <Pressable
+                style={{
+                  alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: colors.background, borderRadius: 999,
+                  paddingVertical: 13, width: '100%',
+                  borderWidth: 1.5, borderColor: colors.border,
+                }}
+                onPress={() => router.push('/(auth)/register')}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '700', color: colors.textPrimary }}>Create Account</Text>
+              </Pressable>
+            </View>
+          ) : loading ? (
             <ActivityIndicator color={colors.accent} style={{ marginVertical: spacing.xl }} />
           ) : providers.length === 0 ? (
             <Text style={styles.emptyText}>No providers available yet.</Text>
@@ -348,6 +455,13 @@ export default function HomeScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Auth Gate Modal */}
+      <AuthGateModal
+        visible={gateVisible}
+        onClose={() => setGateVisible(false)}
+        action={gateAction}
+      />
     </SafeAreaView>
   );
 }
@@ -355,7 +469,7 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: '#FFFFFF',
   },
   scrollContent: {
     paddingBottom: LIST_BOTTOM_PADDING + 40,

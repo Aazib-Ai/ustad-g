@@ -27,3 +27,17 @@ export { default as BookingDetailScreen } from './BookingDetailScreen';
 export { default as AgentTraceScreen } from './AgentTraceScreen';
 export { default as VoiceAgentScreen } from './VoiceAgentScreen';
 export { default as ProviderPortalScreen } from './ProviderPortalScreen';
+
+// Profile sub-screens
+export { default as PersonalInfoScreen } from './PersonalInfoScreen';
+export { default as NotificationsScreen } from './NotificationsScreen';
+export { default as SavedLocationsScreen } from './SavedLocationsScreen';
+export { default as LanguageScreen } from './LanguageScreen';
+export { default as PrivacySecurityScreen } from './PrivacySecurityScreen';
+export { default as HelpSupportScreen } from './HelpSupportScreen';
+
+// Provider screens
+export { default as ProviderDashboardScreen } from './ProviderDashboardScreen';
+export { default as ProviderJobsScreen } from './ProviderJobsScreen';
+export { default as ProviderMessagesScreen } from './ProviderMessagesScreen';
+export { default as ProviderProfileScreen } from './ProviderProfileScreen';

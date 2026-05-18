@@ -93,6 +93,12 @@ export default function RootLayout() {
           options={{ animation: 'fade' }}
         />
 
+        {/* Provider app (provider role) */}
+        <Stack.Screen
+          name="(provider-tabs)"
+          options={{ animation: 'fade' }}
+        />
+
         {/* Modal screens — slide up from bottom */}
         <Stack.Screen
           name="provider-matching"
@@ -124,6 +130,32 @@ export default function RootLayout() {
         />
         <Stack.Screen
           name="service-browse"
+          options={{ animation: 'slide_from_right' }}
+        />
+
+        {/* Profile sub-screens */}
+        <Stack.Screen
+          name="personal-info"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="notifications"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="saved-locations"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="language"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="privacy-security"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
+          name="support"
           options={{ animation: 'slide_from_right' }}
         />
       </Stack>

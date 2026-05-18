@@ -11,7 +11,7 @@ export default StyleSheet.create({
 
   /* ── Header ── */
   headerSafe: {
-    backgroundColor: colors.surface,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
   },

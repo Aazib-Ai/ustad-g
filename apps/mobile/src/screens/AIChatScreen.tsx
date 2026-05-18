@@ -33,7 +33,9 @@ import { Audio } from 'expo-av';
 import { orchestrateRequest } from '../services/agent';
 import type { ConversationMessage, RankedProviderResult } from '../services/agent';
 import { colors, shadows } from '../theme';
+import { useAuthStore } from '../store/authStore';
 import LogoImage from '../components/ui/LogoImage';
+import LockedHeader from '../components/ui/LockedHeader';
 import AgentTraceLog from '../components/features/AgentTraceLog';
 import type { TraceStep } from '../components/features/AgentTraceLog';
 import ChatProviderCard from '../components/features/ChatProviderCard';
@@ -283,6 +285,8 @@ function buildTraceSteps(result: any): TraceStep[] {
 // ─── Main Screen ──────────────────────────────────────────────────
 export default function AIChatScreen() {
   const router = useRouter();
+  const { session } = useAuthStore();
+  const isGuest = !session;
   const flatListRef = useRef<FlatList>(null);
   const insets = useSafeAreaInsets();
 
@@ -649,35 +653,40 @@ export default function AIChatScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.surface} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ── Header ─────────────────────────────────────────── */}
       <SafeAreaView style={styles.headerSafe} edges={['top']}>
-        <View style={styles.header}>
-          <Pressable style={styles.backBtn} onPress={() => router.back()}>
-            <Feather name="arrow-left" size={18} color={colors.textPrimary} />
-          </Pressable>
-          <View style={styles.hLogoWrap}>
-            <LogoImage variant="icon-dark" width={42} height={42} />
-            <View style={styles.hLogoOnline} />
-          </View>
-          <View style={styles.hInfo}>
-            <Text style={styles.hTitle}>Service Assistant</Text>
-            <View style={styles.hSubRow}>
-              <View style={styles.hOnlineDot} />
-              <Text style={styles.hSub}>Find & book trusted providers</Text>
-            </View>
-          </View>
-          <View style={styles.hActions}>
-            <Pressable style={styles.hActionBtn}>
-              <Feather name="bell" size={17} color={colors.textPrimary} />
-              <View style={styles.bellBadge} />
-            </Pressable>
-          </View>
-        </View>
+        <LockedHeader
+          title="Service Assistant"
+          subtitle="Find & book trusted providers"
+        />
       </SafeAreaView>
 
-      {/* ── Chat + Input ─────────────────────────────────── */}
+      {isGuest ? (
+        /* ═══ GUEST VIEW ═══════════════════════════════════════ */
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingBottom: 80 }}>
+          <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: '#FFF8E1', alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 1.5, borderColor: '#FFE082' }}>
+            <Feather name="message-circle" size={32} color={colors.accent} />
+          </View>
+          <Text style={{ fontSize: 20, fontWeight: '800', color: colors.textPrimary, marginBottom: 8, textAlign: 'center' }}>Sign in to chat</Text>
+          <Text style={{ fontSize: 14, fontWeight: '500', color: colors.textSecondary, textAlign: 'center', lineHeight: 20, marginBottom: 28 }}>Create an account or sign in to use our AI assistant for booking services.</Text>
+          <Pressable
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.primary, borderRadius: 999, paddingVertical: 14, width: '80%', marginBottom: 10, ...shadows.md }}
+            onPress={() => router.push('/(auth)/login')}
+          >
+            <Feather name="log-in" size={15} color={colors.textOnPrimary} />
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.textOnPrimary }}>Sign In</Text>
+          </Pressable>
+          <Pressable
+            style={{ alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 999, paddingVertical: 14, width: '80%', borderWidth: 1, borderColor: colors.border }}
+            onPress={() => router.push('/(auth)/register')}
+          >
+            <Text style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary }}>Create Account</Text>
+          </Pressable>
+        </View>
+      ) : (
+      /* ═══ AUTHENTICATED CHAT ═════════════════════════════════ */
       <KeyboardAvoidingView
         style={styles.flex}
         behavior="padding"
@@ -791,6 +800,7 @@ export default function AIChatScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+      )}
     </View>
   );
 }

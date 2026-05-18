@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import LogoImage from '../components/ui/LogoImage';
+import LockedHeader from '../components/ui/LockedHeader';
 import { useAuthStore } from '../store/authStore';
 import { getUserBookings, BookingWithProvider } from '../services/bookings';
 import {
@@ -210,20 +211,21 @@ const empty = StyleSheet.create({
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 export default function BookingsScreen() {
   const router  = useRouter();
-  const { user } = useAuthStore();
+  const { user, session } = useAuthStore();
+  const isGuest = !session;
   const [activeTab, setActiveTab] = useState<TabFilter>('all');
   const [bookings, setBookings]   = useState<BookingWithProvider[]>([]);
-  const [loading, setLoading]     = useState(true);
+  const [loading, setLoading]     = useState(!isGuest);
 
   const loadBookings = useCallback(async () => {
-    if (!user?.id) return;
+    if (!user?.id || isGuest) return;
     setLoading(true);
     const result = await getUserBookings(user.id);
     if (result.data) setBookings(result.data);
     setLoading(false);
-  }, [user?.id]);
+  }, [user?.id, isGuest]);
 
-  useFocusEffect(useCallback(() => { loadBookings(); }, [loadBookings]));
+  useFocusEffect(useCallback(() => { if (!isGuest) loadBookings(); }, [loadBookings, isGuest]));
 
   const filtered =
     activeTab === 'all'
@@ -249,28 +251,16 @@ export default function BookingsScreen() {
 
   return (
     <View style={s.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ══ LOCKED TOP BLOCK — header + chips (never moves) ══════════════ */}
       <SafeAreaView style={s.headerSafe} edges={['top']}>
 
-        {/* Header row: Logo + title + sub | bell */}
-        <View style={s.header}>
-          <View style={s.logoRow}>
-            <LogoImage variant="icon-dark" width={52} height={52} />
-            <View style={s.headingCol}>
-              <Text style={s.headerBrand}>My Bookings</Text>
-              <Text style={s.countText}>
-                {loading ? 'Loading…' : `${filtered.length} total`}
-              </Text>
-            </View>
-          </View>
-          {/* Bell */}
-          <Pressable style={s.bellBtn}>
-            <Feather name="bell" size={20} color={colors.textPrimary} />
-            <View style={s.bellBadge} />
-          </Pressable>
-        </View>
+        {/* Header row */}
+        <LockedHeader
+          title="My Bookings"
+          subtitle={loading ? 'Loading…' : `${filtered.length} total`}
+        />
 
         {/* Pill chip tabs */}
         <ScrollView
@@ -302,7 +292,22 @@ export default function BookingsScreen() {
 
       {/* ══ CONTENT AREA — flex:1 below locked header ════════════════════ */}
       <View style={s.contentArea}>
-        {loading ? (
+        {isGuest ? (
+          <View style={s.guestWrap}>
+            <View style={s.guestIcon}>
+              <Feather name="calendar" size={32} color={colors.accent} />
+            </View>
+            <Text style={s.guestTitle}>Sign in to view bookings</Text>
+            <Text style={s.guestSub}>Create an account or sign in to book services and track your appointments.</Text>
+            <Pressable style={s.guestBtn} onPress={() => router.push('/(auth)/login')}>
+              <Feather name="log-in" size={15} color={colors.textOnPrimary} />
+              <Text style={s.guestBtnText}>Sign In</Text>
+            </Pressable>
+            <Pressable style={s.guestBtnOutline} onPress={() => router.push('/(auth)/register')}>
+              <Text style={s.guestBtnOutlineText}>Create Account</Text>
+            </Pressable>
+          </View>
+        ) : loading ? (
           <View style={s.centerState}>
             <ActivityIndicator size="large" color={colors.accent} />
             <Text style={s.centerStateText}>Loading bookings…</Text>
@@ -353,7 +358,7 @@ const s = StyleSheet.create({
 
   /* Locked header block — same pattern as ServiceBrowseScreen */
   headerSafe: {
-    backgroundColor: colors.background,   // cream — same as ServiceBrowse
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
     paddingBottom: spacing.sm,
@@ -436,4 +441,14 @@ const s = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingTop: spacing.sm,
   },
+
+  /* Guest view */
+  guestWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl, paddingBottom: 80 },
+  guestIcon: { width: 72, height: 72, borderRadius: 36, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.lg },
+  guestTitle: { fontSize: typography.sizes.lg, fontWeight: '800', color: colors.textPrimary, marginBottom: spacing.xs, textAlign: 'center' },
+  guestSub: { fontSize: typography.sizes.sm, color: colors.textSecondary, textAlign: 'center', lineHeight: 20, marginBottom: spacing.xl, fontWeight: '500' },
+  guestBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, backgroundColor: colors.primary, borderRadius: 999, paddingVertical: 14, width: '80%', marginBottom: spacing.ms, ...shadows.md },
+  guestBtnText: { fontSize: typography.sizes.md, fontWeight: '800', color: colors.textOnPrimary },
+  guestBtnOutline: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 999, paddingVertical: 14, width: '80%', borderWidth: 1, borderColor: colors.border },
+  guestBtnOutlineText: { fontSize: typography.sizes.md, fontWeight: '700', color: colors.textPrimary },
 });

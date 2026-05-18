@@ -8,6 +8,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { AppScreen, AppHeader, PrimaryButton, MetricPill, SectionHeader } from '../components/ui';
+import AuthGateModal from '../components/ui/AuthGateModal';
 import { TrustScoreBadge } from '../components/features';
 import { getProviderById, getProviderSlots } from '../services/providers';
 import { createBooking } from '../services/bookings';
@@ -17,7 +18,8 @@ import type { Provider, ProviderService, AvailabilitySlot } from '../../../../pa
 
 export default function ProviderDetailScreen() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, session } = useAuthStore();
+  const isGuest = !session;
   const params = useLocalSearchParams<{ providerId?: string; sessionId?: string; serviceType?: string; requestDate?: string; slots?: string }>();
 
   const [provider, setProvider] = useState<(Provider & { service_categories?: { name: string } }) | null>(null);
@@ -26,6 +28,7 @@ export default function ProviderDetailScreen() {
   const [selectedSlot, setSelectedSlot] = useState<AvailabilitySlot | null>(null);
   const [loading, setLoading] = useState(true);
   const [booking, setBooking] = useState(false);
+  const [gateVisible, setGateVisible] = useState(false);
 
   // Pre-passed slots from matching screen
   const preSlots = useMemo(() => {
@@ -61,6 +64,11 @@ export default function ProviderDetailScreen() {
   };
 
   const handleBook = async () => {
+    // Auth gate — guests must sign in to book
+    if (isGuest) {
+      setGateVisible(true);
+      return;
+    }
     if (!selectedSlot || !provider || booking) return;
     setBooking(true);
     try {
@@ -196,6 +204,11 @@ export default function ProviderDetailScreen() {
           style={styles.bookBtn}
         />
       </ScrollView>
+      <AuthGateModal
+        visible={gateVisible}
+        onClose={() => setGateVisible(false)}
+        action="book this provider"
+      />
     </AppScreen>
   );
 }

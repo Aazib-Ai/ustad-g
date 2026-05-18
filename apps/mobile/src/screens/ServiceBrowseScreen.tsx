@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import LogoImage from '../components/ui/LogoImage';
+import LockedHeader from '../components/ui/LockedHeader';
 import { ProviderCard } from '../components/features';
 import { supabase } from '../lib/supabase';
 import { useAuthStore } from '../store/authStore';
@@ -39,7 +40,8 @@ type SortKey = 'trust_score' | 'rating' | 'price_asc' | 'price_desc';
 // ─── Main Screen ─────────────────────────────────────────────────────
 export default function ServiceBrowseScreen() {
   const router = useRouter();
-  const { profile } = useAuthStore();
+  const { profile, session } = useAuthStore();
+  const isGuest = !session;
 
   const params = useLocalSearchParams<{ slug?: string; label?: string }>();
   const isTab = !params.slug;
@@ -68,6 +70,7 @@ export default function ServiceBrowseScreen() {
 
   // ── Fetch ─────────────────────────────────────────────────────────
   useEffect(() => {
+    if (isGuest) { setLoading(false); return; }
     const fetch = async () => {
       setLoading(true);
       try {
@@ -87,7 +90,7 @@ export default function ServiceBrowseScreen() {
       }
     };
     fetch();
-  }, [activeSlug]);
+  }, [activeSlug, isGuest]);
 
   // ── Apply filters ─────────────────────────────────────────────────
   useEffect(() => {
@@ -126,47 +129,17 @@ export default function ServiceBrowseScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ── Top Block: header + search + chips (all locked together) ── */}
       <SafeAreaView style={styles.headerSafe} edges={['top']}>
         {/* Header row */}
-        <View style={styles.header}>
-          {isTab ? (
-            <View style={styles.logoRow}>
-              <LogoImage variant="icon-dark" width={52} height={52} />
-              <View style={styles.headingCol}>
-                <Text style={styles.headerBrand}>Services</Text>
-                <Text style={styles.countText}>
-                  {loading ? 'Loading...' : `${filtered.length} found`}
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <Pressable style={styles.iconBtn} onPress={() => router.back()}>
-              <Feather name="arrow-left" size={22} color={colors.textPrimary} />
-            </Pressable>
-          )}
-
-          {!isTab && (
-            <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle} numberOfLines={1}>{headerLabel}</Text>
-              <Text style={styles.headerSub}>
-                {loading ? 'Loading...' : `${filtered.length} provider${filtered.length !== 1 ? 's' : ''} found`}
-              </Text>
-            </View>
-          )}
-
-          {isTab ? (
-            /* Bell notification button */
-            <Pressable style={styles.bellBtn}>
-              <Feather name="bell" size={20} color={colors.textPrimary} />
-              <View style={styles.bellBadge} />
-            </Pressable>
-          ) : (
-            <View style={{ width: 40 }} />
-          )}
-        </View>
+        <LockedHeader
+          title={isTab ? 'Services' : headerLabel}
+          subtitle={loading ? 'Loading...' : `${filtered.length} ${isTab ? 'found' : `provider${filtered.length !== 1 ? 's' : ''} found`}`}
+          showBack={!isTab}
+          onBack={() => router.back()}
+        />
 
         {/* Search bar */}
         <View style={styles.searchRow}>
@@ -226,7 +199,55 @@ export default function ServiceBrowseScreen() {
 
       {/* ── Content area — flex:1 below the locked top block ──────── */}
       <View style={styles.contentArea}>
-        {loading ? (
+        {isGuest ? (
+          /* ── Guest sign-in prompt ── */
+          <View style={{
+            alignItems: 'center',
+            paddingHorizontal: 32,
+            paddingTop: spacing.xxl,
+          }}>
+            <View style={{
+              width: 64, height: 64, borderRadius: 32,
+              backgroundColor: colors.accentLight,
+              alignItems: 'center', justifyContent: 'center',
+              marginBottom: 16, borderWidth: 1.5, borderColor: colors.accentSoft,
+            }}>
+              <Feather name="search" size={28} color={colors.accent} />
+            </View>
+            <Text style={{
+              fontSize: 18, fontWeight: '800', color: colors.textPrimary,
+              marginBottom: 8, textAlign: 'center',
+            }}>Sign in to browse providers</Text>
+            <Text style={{
+              fontSize: 13, fontWeight: '500', color: colors.textSecondary,
+              textAlign: 'center', lineHeight: 19, marginBottom: 24,
+            }}>Create an account or sign in to view service providers, compare ratings, and book appointments.</Text>
+            <Pressable
+              style={{
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+                gap: 8, backgroundColor: colors.primary, borderRadius: 999,
+                paddingVertical: 14, width: '80%', marginBottom: 10,
+                shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+                shadowOpacity: 0.15, shadowRadius: 6, elevation: 4,
+              }}
+              onPress={() => router.push('/(auth)/login')}
+            >
+              <Feather name="log-in" size={15} color="#FFFFFF" />
+              <Text style={{ fontSize: 15, fontWeight: '800', color: '#FFFFFF' }}>Sign In</Text>
+            </Pressable>
+            <Pressable
+              style={{
+                alignItems: 'center', justifyContent: 'center',
+                backgroundColor: colors.surface, borderRadius: 999,
+                paddingVertical: 14, width: '80%',
+                borderWidth: 1.5, borderColor: colors.border,
+              }}
+              onPress={() => router.push('/(auth)/register')}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.textPrimary }}>Create Account</Text>
+            </Pressable>
+          </View>
+        ) : loading ? (
           <View style={styles.topState}>
             <ActivityIndicator size="large" color={colors.accent} />
             <Text style={styles.centerStateText}>Finding providers...</Text>
@@ -391,7 +412,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
 
   /* Header */
-  headerSafe: { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.divider, paddingBottom: spacing.sm },
+  headerSafe: { backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: colors.divider, paddingBottom: spacing.sm },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.md },
   iconBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   logoRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

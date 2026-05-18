@@ -3,11 +3,12 @@
  *
  * Entry screen — redirects based on auth state + first-launch check.
  *
- * Flow:
- *   First launch (never seen onboarding) → (auth)/onboarding
- *   No session                           → (auth)/login
- *   Session + no role/profile            → (auth)/role-selection
- *   Session + profile complete           → (tabs)/home
+ * RULES:
+ *   1. First launch → onboarding
+ *   2. No session → (tabs)/home (guest browsing)
+ *   3. Session + no profile → role-selection
+ *   4. Session + profile → ALWAYS (tabs)/home (user flow first!)
+ *      Provider can switch to provider dashboard from Profile tab.
  */
 
 import { useEffect, useState } from 'react';
@@ -43,16 +44,12 @@ export default function EntryScreen() {
     return <Redirect href="/(auth)/onboarding" />;
   }
 
-  // Not authenticated → login
-  if (!session) {
-    return <Redirect href="/(auth)/login" />;
-  }
-
-  // Authenticated but no profile → role selection
-  if (!profile || !profile.role) {
+  // If logged in but missing profile/role → complete setup
+  if (session && (!profile || !profile.role)) {
     return <Redirect href="/(auth)/role-selection" />;
   }
 
-  // Fully set up → main app
+  // ALWAYS go to (tabs)/home — whether guest, customer, or provider
+  // Providers can switch to their dashboard from the Profile tab
   return <Redirect href="/(tabs)/home" />;
 }

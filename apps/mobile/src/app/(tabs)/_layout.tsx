@@ -14,11 +14,11 @@
  */
 
 import React, { useEffect, useRef } from 'react';
-import { Redirect, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { Platform, StyleSheet, View, Pressable, Dimensions, Animated } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuthStore } from '../../store/authStore';
+
 import { colors, radii, shadows } from '../../theme';
 
 const { width } = Dimensions.get('window');
@@ -115,11 +115,8 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
 }
 
 export default function TabsLayout() {
-  const { session } = useAuthStore();
-
-  if (!session) {
-    return <Redirect href="/(auth)/login" />;
-  }
+  // No auth gate here — guests can browse Home & Services freely.
+  // Auth is required at the screen level (Bookings, Profile, Chat).
 
   return (
     <Tabs
