@@ -1,14 +1,14 @@
 /**
  * apps/mobile/src/app/index.tsx
  *
- * Entry screen — redirects based on auth state + first-launch check.
+ * Entry screen — redirects based on auth state + role.
  *
  * RULES:
  *   1. First launch → onboarding
  *   2. No session → (tabs)/home (guest browsing)
  *   3. Session + no profile → role-selection
- *   4. Session + profile → ALWAYS (tabs)/home (user flow first!)
- *      Provider can switch to provider dashboard from Profile tab.
+ *   4. Session + profile.role === 'provider' → provider dashboard
+ *   5. Session + profile.role === 'customer' → customer dashboard
  */
 
 import { useEffect, useState } from 'react';
@@ -49,7 +49,16 @@ export default function EntryScreen() {
     return <Redirect href="/(auth)/role-selection" />;
   }
 
-  // ALWAYS go to (tabs)/home — whether guest, customer, or provider
-  // Providers can switch to their dashboard from the Profile tab
+  // Route admins to admin dashboard
+  if (session && profile?.role === 'admin') {
+    return <Redirect href="/(admin-tabs)/admin-dashboard" />;
+  }
+
+  // Route providers to their dashboard
+  if (session && profile?.role === 'provider') {
+    return <Redirect href="/(provider-tabs)/provider-dashboard" />;
+  }
+
+  // Default: customer home or guest browsing
   return <Redirect href="/(tabs)/home" />;
 }

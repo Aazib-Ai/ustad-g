@@ -3,7 +3,7 @@
  *
  * Profile setup route — role-aware, reads `role` search param
  * passed from register screen.
- * Last step before entering main app.
+ * Routes to correct dashboard after setup based on role.
  */
 
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -17,7 +17,13 @@ export default function ProfileSetupRoute() {
   return (
     <ProfileSetupScreen
       role={role ?? 'customer'}
-      onProfileComplete={() => router.replace('/(tabs)/home')}
+      onProfileComplete={() => {
+        if (role === 'provider') {
+          router.replace('/(provider-tabs)/provider-dashboard');
+        } else {
+          router.replace('/(tabs)/home');
+        }
+      }}
     />
   );
 }

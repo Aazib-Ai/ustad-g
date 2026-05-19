@@ -11,7 +11,7 @@
  * - Logo icon: 42×42
  * - Title: 20px, weight 800
  * - Back button: 38×38 circle with border
- * - Bell: 38×38 circle with red dot badge
+ * - Bell: 38×38 circle with real-time unread count badge
  *
  * Props:
  *   title        — screen title (e.g. "Services", "Bookings")
@@ -19,7 +19,7 @@
  *   showBack     — show back button (default: false)
  *   onBack       — back handler (defaults to router.back)
  *   showBell     — show bell icon (default: true)
- *   onBellPress  — bell press handler
+ *   onBellPress  — bell press handler (defaults to navigating to /notifications-list)
  *   rightElement — optional custom right element
  */
 
@@ -28,6 +28,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import LogoImage from './LogoImage';
+import { useNotificationStore } from '../../store/notificationStore';
 import { colors, spacing } from '../../theme';
 
 interface LockedHeaderProps {
@@ -50,6 +51,15 @@ export default function LockedHeader({
   rightElement,
 }: LockedHeaderProps) {
   const router = useRouter();
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
+
+  const handleBellPress = () => {
+    if (onBellPress) {
+      onBellPress();
+    } else {
+      router.push('/notifications-list' as any);
+    }
+  };
 
   return (
     <View style={s.header}>
@@ -75,9 +85,17 @@ export default function LockedHeader({
 
       {/* Right: Bell or custom element */}
       {rightElement || (showBell ? (
-        <Pressable style={s.bellBtn} onPress={onBellPress}>
+        <Pressable style={s.bellBtn} onPress={handleBellPress}>
           <Feather name="bell" size={18} color={colors.textPrimary} />
-          <View style={s.bellBadge} />
+          {unreadCount > 0 && (
+            <View style={s.bellBadge}>
+              {unreadCount <= 9 ? (
+                <Text style={s.bellBadgeText}>{unreadCount}</Text>
+              ) : (
+                <Text style={s.bellBadgeText}>9+</Text>
+              )}
+            </View>
+          )}
         </Pressable>
       ) : (
         <View style={{ width: 38 }} />
@@ -147,11 +165,21 @@ const s = StyleSheet.create({
   },
   bellBadge: {
     position: 'absolute',
-    top: 8,
-    right: 9,
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+    top: -2,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: '#FF3B30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  bellBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });

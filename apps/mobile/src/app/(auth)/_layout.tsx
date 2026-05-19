@@ -3,8 +3,7 @@
  *
  * Auth group layout — headerless stack for login/register/onboarding.
  *
- * RULE: After login/signup, ALWAYS go to (tabs)/home (user flow).
- * Providers switch to their dashboard from Profile → Switch button.
+ * Routes authenticated users to their correct dashboard based on role.
  */
 
 import { Redirect, Stack } from 'expo-router';
@@ -14,8 +13,14 @@ import { colors } from '../../theme';
 export default function AuthLayout() {
   const { session, profile } = useAuthStore();
 
-  // If fully authenticated with profile → always go to user flow
+  // If fully authenticated with profile → route based on role
   if (session && profile?.role) {
+    if (profile.role === 'admin') {
+      return <Redirect href="/(admin-tabs)/admin-dashboard" />;
+    }
+    if (profile.role === 'provider') {
+      return <Redirect href="/(provider-tabs)/provider-dashboard" />;
+    }
     return <Redirect href="/(tabs)/home" />;
   }
 

@@ -1,19 +1,32 @@
 /**
  * ProviderDetailScreen — Detailed provider view with services, slots, reviews.
  * Fetches real data from Supabase. Books via booking-actions Edge Function.
+ * Uses the LockedHeader pattern for consistent edge-to-top white header.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { AppScreen, AppHeader, PrimaryButton, MetricPill, SectionHeader } from '../components/ui';
+import LockedHeader from '../components/ui/LockedHeader';
+import { PrimaryButton, MetricPill, SectionHeader } from '../components/ui';
 import AuthGateModal from '../components/ui/AuthGateModal';
 import { TrustScoreBadge } from '../components/features';
 import { getProviderById, getProviderSlots } from '../services/providers';
 import { createBooking } from '../services/bookings';
 import { useAuthStore } from '../store/authStore';
-import { colors, radii, shadows, spacing, typography } from '../theme';
+import { colors, radii, shadows, spacing, typography, LIST_BOTTOM_PADDING } from '../theme';
 import type { Provider, ProviderService, AvailabilitySlot } from '../../../../packages/shared/types';
 
 export default function ProviderDetailScreen() {
@@ -105,60 +118,113 @@ export default function ProviderDetailScreen() {
     }
   };
 
+  const catName = provider ? ((provider as any).service_categories?.name || params.serviceType || '') : '';
+
   if (loading) {
     return (
-      <AppScreen>
-        <AppHeader title="Provider Details" onBack={() => router.back()} />
+      <View style={s.root}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <SafeAreaView style={s.headerSafe} edges={['top']}>
+          <LockedHeader title="Provider Details" subtitle="Loading..." showBack={true} />
+        </SafeAreaView>
         <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xxxl }} />
-      </AppScreen>
+      </View>
     );
   }
 
   if (!provider) {
     return (
-      <AppScreen>
-        <AppHeader title="Provider Details" onBack={() => router.back()} />
+      <View style={s.root}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <SafeAreaView style={s.headerSafe} edges={['top']}>
+          <LockedHeader title="Provider Details" subtitle="" showBack={true} />
+        </SafeAreaView>
         <Text style={{ textAlign: 'center', color: colors.textSecondary, marginTop: spacing.xxxl }}>Provider not found.</Text>
-      </AppScreen>
+      </View>
     );
   }
 
-  const catName = (provider as any).service_categories?.name || params.serviceType || '';
-
   return (
-    <AppScreen>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        <AppHeader title="Provider Details" onBack={() => router.back()} />
+    <View style={s.root}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+
+      {/* ══ LOCKED HEADER ══════════════════════════════════════════════ */}
+      <SafeAreaView style={s.headerSafe} edges={['top']}>
+        <LockedHeader
+          title="Provider Details"
+          subtitle={catName}
+          showBack={true}
+          showBell={true}
+        />
+      </SafeAreaView>
+
+      {/* ══ SCROLLABLE CONTENT ═══════════════════════════════════════ */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[s.scroll, { paddingBottom: LIST_BOTTOM_PADDING }]}
+      >
         {/* Header Card */}
-        <View style={[styles.headerCard, shadows.md]}>
-          <View style={styles.avatarRow}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{provider.business_name.charAt(0)}</Text>
-              {provider.verified && (<View style={styles.verifiedDot}><Feather name="check" size={10} color={colors.textOnAccent} /></View>)}
+        <View style={[s.headerCard, shadows.md]}>
+          <View style={s.avatarRow}>
+            <View style={s.avatar}>
+              <Text style={s.avatarText}>{provider.business_name.charAt(0)}</Text>
+              {provider.verified && (<View style={s.verifiedDot}><Feather name="check" size={10} color={colors.textOnAccent} /></View>)}
             </View>
-            <View style={styles.info}>
-              <Text style={styles.name}>{provider.business_name}</Text>
-              <Text style={styles.category}>{catName}</Text>
-              <View style={styles.ratingRow}>
+            <View style={s.info}>
+              <Text style={s.name}>{provider.business_name}</Text>
+              <Text style={s.category}>{catName}</Text>
+              <View style={s.ratingRow}>
                 <Feather name="star" size={13} color={colors.accent} />
-                <Text style={styles.ratingVal}>{Number(provider.rating).toFixed(1)}</Text>
-                <Text style={styles.ratingCount}>({provider.completed_jobs} jobs)</Text>
+                <Text style={s.ratingVal}>{Number(provider.rating).toFixed(1)}</Text>
+                <Text style={s.ratingCount}>({provider.completed_jobs} jobs)</Text>
               </View>
             </View>
             <TrustScoreBadge score={provider.trust_score} size="lg" />
           </View>
-          <View style={styles.metrics}>
+          <View style={s.metrics}>
             <MetricPill iconName="map-pin" label={provider.area} value={provider.city} variant="subtle" />
             <MetricPill value={`${provider.completed_jobs}+`} label="Jobs" variant="accent" />
             <MetricPill iconName="clock" label={`~${provider.response_time_minutes || 30} min`} variant="surface" />
           </View>
         </View>
 
+        {/* Contact Actions */}
+        <View style={s.contactRow}>
+          <Pressable
+            style={[s.contactBtn, s.contactCall, shadows.sm]}
+            onPress={() => {
+              const phone = (provider as any).profiles?.phone;
+              if (phone) Linking.openURL(`tel:${phone}`);
+              else Alert.alert('Not Available', 'Provider phone not available. Contact via chat.');
+            }}
+          >
+            <Feather name="phone" size={16} color={colors.primary} />
+            <Text style={s.contactBtnText}>Call</Text>
+          </Pressable>
+          <Pressable
+            style={[s.contactBtn, s.contactChat, shadows.sm]}
+            onPress={() => {
+              if (isGuest) { setGateVisible(true); return; }
+              router.push({
+                pathname: '/chat-detail',
+                params: {
+                  receiverId: provider.user_id,
+                  receiverName: provider.business_name,
+                  receiverPhone: (provider as any).profiles?.phone || '',
+                },
+              });
+            }}
+          >
+            <Feather name="message-square" size={16} color={colors.primary} />
+            <Text style={s.contactBtnText}>Chat</Text>
+          </Pressable>
+        </View>
+
         {/* About */}
         {provider.address && (
           <>
             <SectionHeader title="Address" />
-            <View style={[styles.aboutCard, shadows.sm]}><Text style={styles.aboutText}>{provider.address}</Text></View>
+            <View style={[s.aboutCard, shadows.sm]}><Text style={s.aboutText}>{provider.address}</Text></View>
           </>
         )}
 
@@ -166,11 +232,11 @@ export default function ProviderDetailScreen() {
         {services.length > 0 && (
           <>
             <SectionHeader title="Services & Pricing" />
-            <View style={[styles.servicesCard, shadows.sm]}>
+            <View style={[s.servicesCard, shadows.sm]}>
               {services.map((svc, i) => (
-                <View key={svc.id} style={[styles.serviceRow, i < services.length - 1 && styles.serviceRowBorder]}>
-                  <Text style={styles.serviceName}>{svc.service_name}</Text>
-                  <Text style={styles.servicePrice}>Rs. {svc.base_price.toLocaleString()}</Text>
+                <View key={svc.id} style={[s.serviceRow, i < services.length - 1 && s.serviceRowBorder]}>
+                  <Text style={s.serviceName}>{svc.service_name}</Text>
+                  <Text style={s.servicePrice}>Rs. {svc.base_price.toLocaleString()}</Text>
                 </View>
               ))}
             </View>
@@ -180,14 +246,14 @@ export default function ProviderDetailScreen() {
         {/* Slots */}
         <SectionHeader title="Available Slots" />
         {slots.length === 0 ? (
-          <Text style={styles.noSlots}>No available slots found.</Text>
+          <Text style={s.noSlots}>No available slots found.</Text>
         ) : (
-          <View style={styles.slotsRow}>
+          <View style={s.slotsRow}>
             {slots.map((slot) => {
               const isSelected = selectedSlot?.id === slot.id;
               return (
-                <Pressable key={slot.id} style={[styles.slot, isSelected && styles.slotSelected]} onPress={() => setSelectedSlot(slot)}>
-                  <Text style={[styles.slotText, isSelected && styles.slotTextSelected]}>{formatTime(slot.start_time)}</Text>
+                <Pressable key={slot.id} style={[s.slot, isSelected && s.slotSelected]} onPress={() => setSelectedSlot(slot)}>
+                  <Text style={[s.slotText, isSelected && s.slotTextSelected]}>{formatTime(slot.start_time)}</Text>
                 </Pressable>
               );
             })}
@@ -201,20 +267,30 @@ export default function ProviderDetailScreen() {
           disabled={!selectedSlot || booking}
           loading={booking}
           iconName="calendar"
-          style={styles.bookBtn}
+          style={s.bookBtn}
         />
       </ScrollView>
+
       <AuthGateModal
         visible={gateVisible}
         onClose={() => setGateVisible(false)}
         action="book this provider"
       />
-    </AppScreen>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  scroll: { paddingBottom: 100 },
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
+
+  /* Header — same locked pattern as all other screens */
+  headerSafe: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider,
+  },
+
+  scroll: { paddingHorizontal: spacing.md, paddingTop: spacing.lg },
   headerCard: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.lg, marginBottom: spacing.lg },
   avatarRow: { flexDirection: 'row', alignItems: 'center' },
   avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center', marginRight: spacing.md },
@@ -242,4 +318,9 @@ const styles = StyleSheet.create({
   slotText: { fontSize: typography.sizes.sm, fontWeight: '600', color: colors.textSecondary },
   slotTextSelected: { color: colors.accentDeep, fontWeight: '700' },
   bookBtn: { marginTop: spacing.sm },
+  contactRow: { flexDirection: 'row', gap: 10, marginBottom: spacing.lg },
+  contactBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 13, borderRadius: radii.lg },
+  contactCall: { backgroundColor: colors.accentLight, borderWidth: 1, borderColor: colors.accentSoft },
+  contactChat: { backgroundColor: colors.accent },
+  contactBtnText: { fontSize: 14, fontWeight: '700', color: colors.primary },
 });

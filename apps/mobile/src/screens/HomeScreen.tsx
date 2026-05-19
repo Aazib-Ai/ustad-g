@@ -27,7 +27,6 @@ import {
   Text,
   TextInput,
   View,
-  Modal,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -37,7 +36,9 @@ import { ProviderCard } from '../components/features';
 import LogoImage from '../components/ui/LogoImage';
 import AuthGateModal from '../components/ui/AuthGateModal';
 import LockedHeader from '../components/ui/LockedHeader';
+import LocationPickerModal from '../components/ui/LocationPickerModal';
 import { useAuthStore } from '../store/authStore';
+import { useNotificationStore } from '../store/notificationStore';
 import { getTopProviders } from '../services/providers';
 import {
   colors,
@@ -50,22 +51,28 @@ import {
 import type { Provider } from '../../../../packages/shared/types';
 import { supabase } from '../lib/supabase';
 
-// ─── Category grid ─────────────────────────────────────────────────
-const CATEGORIES = [
-  { slug: 'ac_technician', label: 'AC Repair',   icon: 'wind'    as const },
-  { slug: 'electrician',   label: 'Electrician', icon: 'zap'     as const },
-  { slug: 'plumber',       label: 'Plumber',     icon: 'droplet' as const },
-  { slug: 'painter',       label: 'Painter',     icon: 'edit-3'  as const },
-  { slug: 'carpenter',     label: 'Carpenter',   icon: 'tool'    as const },
-  { slug: 'cleaner',       label: 'Cleaning',    icon: 'trash-2' as const },
-  { slug: 'mechanic',      label: 'Mechanic',    icon: 'settings' as const },
-  { slug: 'more',          label: 'More',        icon: 'grid'    as const },
-];
+// ─── Category grid map ───────────────────────────────────────────────
+const CATEGORY_MAP: Record<string, { label: string; icon: string }> = {
+  'ac-technician': { label: 'AC Repair', icon: 'wind' },
+  'electrician': { label: 'Electrician', icon: 'zap' },
+  'plumber': { label: 'Plumber', icon: 'droplet' },
+  'painter': { label: 'Painter', icon: 'edit-3' },
+  'carpenter': { label: 'Carpenter', icon: 'tool' },
+  'cleaner': { label: 'Cleaning', icon: 'trash-2' },
+  'mechanic': { label: 'Mechanic', icon: 'settings' },
+  'tutor': { label: 'Tutor', icon: 'book' },
+  'beautician': { label: 'Beautician', icon: 'scissors' },
+  'gardener': { label: 'Gardener', icon: 'sun' },
+  'security-guard': { label: 'Security', icon: 'shield' },
+  'driver': { label: 'Driver', icon: 'truck' },
+};
 
 export default function HomeScreen() {
   const router = useRouter();
   const { profile, user, session, loadProfile, updateProfile } = useAuthStore();
   const isGuest = !session;
+
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
 
   // Reload profile from Supabase on mount to ensure fresh data
   useEffect(() => {
@@ -81,6 +88,7 @@ export default function HomeScreen() {
   const firstName = isGuest ? 'there' : rawName.split(' ')[0];
 
   const [locationModalVisible, setLocationModalVisible] = useState(false);
+  const [categories, setCategories] = useState<{ slug: string; label: string; icon: any }[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
   const [requestText, setRequestText] = useState('');
@@ -140,6 +148,46 @@ export default function HomeScreen() {
       ])
     ).start();
 
+    // Fetch dynamic categories
+    const fetchCategories = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('service_categories')
+          .select('slug, name')
+          .eq('is_active', true);
+
+        if (data && data.length > 0) {
+          const mapped = data.map((cat: any) => {
+            const mappedInfo = CATEGORY_MAP[cat.slug];
+            return {
+              slug: cat.slug,
+              label: mappedInfo?.label || cat.name,
+              icon: (mappedInfo?.icon || 'grid') as any,
+            };
+          });
+          const popular = mapped.slice(0, 7);
+          popular.push({ slug: 'more', label: 'More', icon: 'grid' as any });
+          setCategories(popular);
+        } else {
+          // Fallback list
+          const fallback = [
+            { slug: 'ac-technician', label: 'AC Repair', icon: 'wind' as any },
+            { slug: 'electrician', label: 'Electrician', icon: 'zap' as any },
+            { slug: 'plumber', label: 'Plumber', icon: 'droplet' as any },
+            { slug: 'painter', label: 'Painter', icon: 'edit-3' as any },
+            { slug: 'carpenter', label: 'Carpenter', icon: 'tool' as any },
+            { slug: 'cleaner', label: 'Cleaning', icon: 'trash-2' as any },
+            { slug: 'mechanic', label: 'Mechanic', icon: 'settings' as any },
+            { slug: 'more', label: 'More', icon: 'grid' as any },
+          ];
+          setCategories(fallback);
+        }
+      } catch (e) {
+        console.warn('[Home] Category load error:', e);
+      }
+    };
+    fetchCategories();
+
     // Skip fetching providers for guests — they see a sign-in prompt instead
     if (isGuest) { setLoading(false); return; }
 
@@ -155,6 +203,7 @@ export default function HomeScreen() {
           const { data } = await supabase
             .from('providers')
             .select('*, service_categories(name, slug, icon)')
+            .not('user_id', 'is', null) // Only show registered providers
             .order('trust_score', { ascending: false })
             .limit(4);
           if (data && data.length > 0) {
@@ -199,6 +248,7 @@ export default function HomeScreen() {
         showBell={true}
         onBellPress={() => {
           if (isGuest) showGuestPrompt('view notifications');
+          else router.push('/notifications-list' as any);
         }}
         rightElement={
           <View style={styles.appBarRight}>
@@ -223,10 +273,17 @@ export default function HomeScreen() {
               style={styles.bellBtn}
               onPress={() => {
                 if (isGuest) showGuestPrompt('view notifications');
+                else router.push('/notifications-list' as any);
               }}
             >
               <Feather name="bell" size={18} color={colors.textPrimary} />
-              <View style={styles.badge} />
+              {unreadCount > 0 && (
+                <View style={styles.badge}>
+                  <Text style={{ fontSize: 8, fontWeight: '800', color: '#FFF' }}>
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </Text>
+                </View>
+              )}
             </Pressable>
           </View>
         }
@@ -301,22 +358,26 @@ export default function HomeScreen() {
           {/* ── Popular Categories ────────────────────────────── */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Popular Services</Text>
-            <Pressable>
+            <Pressable onPress={() => router.push('/(tabs)/services')}>
               <Text style={styles.sectionLink}>View All</Text>
             </Pressable>
           </View>
 
           <View style={styles.categoriesGrid}>
-            {CATEGORIES.map((cat) => (
+            {categories.map((cat) => (
               <Pressable
                 key={cat.slug}
                 style={[styles.catCard, shadows.sm]}
-                onPress={() =>
-                  router.push({
-                    pathname: '/service-browse',
-                    params: { slug: cat.slug, label: cat.label },
-                  })
-                }
+                onPress={() => {
+                  if (cat.slug === 'more') {
+                    router.push('/(tabs)/services');
+                  } else {
+                    router.push({
+                      pathname: '/service-browse',
+                      params: { slug: cat.slug, label: cat.label },
+                    });
+                  }
+                }}
               >
                 <View style={styles.catIcon}>
                   <Feather name={cat.icon} size={22} color={colors.textPrimary} />
@@ -330,7 +391,7 @@ export default function HomeScreen() {
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Top Rated</Text>
             {!isGuest && (
-              <Pressable>
+              <Pressable onPress={() => router.push('/(tabs)/services')}>
                 <Text style={styles.sectionLink}>See All</Text>
               </Pressable>
             )}
@@ -416,45 +477,18 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
-      {/* Location Modal */}
-      <Modal
+      {/* Location Picker (Google Maps) */}
+      <LocationPickerModal
         visible={locationModalVisible}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setLocationModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Select Your Area</Text>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {[
-                'G-13', 'G-11', 'G-10', 'G-9',
-                'F-10', 'F-11', 'F-8', 'F-7',
-                'I-8', 'I-10', 'I-14',
-                'Blue Area', 'Bahria Town', 'E-11', 'DHA',
-                'Rawalpindi Saddar'
-              ].map(area => (
-                <Pressable
-                  key={area}
-                  style={styles.areaOption}
-                  onPress={() => {
-                    updateProfile({ area });
-                    setLocationModalVisible(false);
-                  }}
-                >
-                  <Text style={[
-                    styles.areaOptionText,
-                    profile?.area === area && { color: colors.primary, fontWeight: '800' }
-                  ]}>{area}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable style={styles.modalCloseBtn} onPress={() => setLocationModalVisible(false)}>
-              <Text style={styles.modalCloseText}>Close</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setLocationModalVisible(false)}
+        initialLatitude={profile?.latitude}
+        initialLongitude={profile?.longitude}
+        initialArea={profile?.area}
+        onSave={async ({ latitude, longitude, area, city }) => {
+          await updateProfile({ latitude, longitude, area, city: city || profile?.city });
+          setLocationModalVisible(false);
+        }}
+      />
 
       {/* Auth Gate Modal */}
       <AuthGateModal
@@ -532,14 +566,17 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    top: 8,
-    right: 10,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: -2,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     backgroundColor: '#FF3B30',
-    borderWidth: 1,
-    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
   },
 
   content: {

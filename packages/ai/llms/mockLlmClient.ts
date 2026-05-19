@@ -49,14 +49,18 @@ export class MockLlmClient extends BaseChatModel {
       if (lower.includes(key)) { serviceType = val; break; }
     }
 
-    // Location detection (Islamabad sectors)
+    // Location detection (Lahore areas)
     let area = null;
-    const areaMatch = lower.match(/[a-z]-\d{1,2}/i);
-    if (areaMatch) area = areaMatch[0].toUpperCase();
-    if (lower.includes('bahria')) area = 'Bahria Town';
-    if (lower.includes('dha')) area = 'DHA';
-    if (lower.includes('blue area')) area = 'Blue Area';
-    if (lower.includes('saddar')) area = 'Rawalpindi Saddar';
+    if (lower.includes('gulberg')) area = 'Gulberg';
+    else if (lower.includes('dha') || lower.includes('phase')) area = 'DHA Phase 5';
+    else if (lower.includes('johar')) area = 'Johar Town';
+    else if (lower.includes('model')) area = 'Model Town';
+    else if (lower.includes('iqbal')) area = 'Iqbal Town';
+    else if (lower.includes('samanabad')) area = 'Samanabad';
+    else if (lower.includes('wapda')) area = 'WAPDA Town';
+    else if (lower.includes('bahria')) area = 'Bahria Town';
+    else if (lower.includes('cavalry')) area = 'Cavalry Ground';
+    else if (lower.includes('garden')) area = 'Garden Town';
 
     // Time detection
     let requestedTime = null;
@@ -83,7 +87,7 @@ export class MockLlmClient extends BaseChatModel {
     return JSON.stringify({
       serviceType,
       locationText: area,
-      city: 'Islamabad',
+      city: 'Lahore',
       area,
       requestedDate,
       requestedTime,
@@ -117,7 +121,7 @@ export class MockLlmClient extends BaseChatModel {
       });
     } else if (content.includes('explain') || content.includes('ranking')) {
       response = JSON.stringify({
-        providerName: 'CoolTech AC Services',
+        providerName: 'Lahore AC Masters',
         explanation: 'This provider has the highest trust score, closest distance, and available slots matching your request.',
         highlights: ['Trust Score: 98/100', '0.6 km away', 'Available tomorrow morning'],
         language: 'en',

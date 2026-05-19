@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Linking,
   Pressable,
   ScrollView,
   StatusBar,
@@ -169,12 +170,13 @@ export default function ProviderJobsScreen() {
             contentContainerStyle={[s.list, { paddingBottom: LIST_BOTTOM_PADDING }]}
             renderItem={({ item }) => {
               const statusCfg = statusColors[item.status as BookingStatus] || statusColors.pending;
+              const customerProfile = (item as any).profiles;
               return (
                 <View style={[s.jobCard, shadows.sm]}>
                   <View style={s.jobTop}>
                     <View style={s.jobAvatar}>
                       <Text style={s.jobAvatarText}>
-                        {(item.service_category || 'S').charAt(0).toUpperCase()}
+                        {(customerProfile?.full_name || 'Customer').charAt(0).toUpperCase()}
                       </Text>
                     </View>
                     <View style={s.jobInfo}>
@@ -182,7 +184,7 @@ export default function ProviderJobsScreen() {
                         {item.providers?.service_categories?.name || item.service_category}
                       </Text>
                       <Text style={s.jobCustomer} numberOfLines={1}>
-                        Customer • {item.booking_code}
+                        {customerProfile?.full_name || 'Customer Partner'} • {item.booking_code}
                       </Text>
                     </View>
                     <View style={[s.jobBadge, { backgroundColor: statusCfg.bg }]}>
@@ -208,6 +210,35 @@ export default function ProviderJobsScreen() {
                   </View>
 
                   <View style={s.jobActions}>
+                    {/* Call Customer icon button */}
+                    {!!customerProfile?.phone && (
+                      <Pressable
+                        style={[s.iconBtn, s.callBtn, shadows.sm]}
+                        onPress={() => Linking.openURL(`tel:${customerProfile.phone}`)}
+                      >
+                        <Feather name="phone" size={14} color={colors.primary} />
+                      </Pressable>
+                    )}
+
+                    {/* Live Chat with Customer */}
+                    <Pressable
+                      style={[s.iconBtn, s.chatBtn, shadows.sm]}
+                      onPress={() => {
+                        router.push({
+                          pathname: '/chat-detail',
+                          params: {
+                            bookingId: item.id,
+                            senderId: user?.id,
+                            receiverId: item.customer_id,
+                            receiverName: customerProfile?.full_name || 'Customer Partner',
+                            receiverPhone: customerProfile?.phone || '',
+                          },
+                        });
+                      }}
+                    >
+                      <Feather name="message-square" size={14} color={colors.primary} />
+                    </Pressable>
+
                     <Pressable
                       style={({ pressed }) => [s.btn, s.btnOutline, pressed && s.btnPressed]}
                       onPress={() => router.push({ pathname: '/booking-detail', params: { bookingId: item.id } } as any)}
@@ -220,7 +251,7 @@ export default function ProviderJobsScreen() {
                         style={({ pressed }) => [s.btn, s.btnAccent, pressed && s.btnPressed]}
                         onPress={() => handleMarkComplete(item.id)}
                       >
-                        <Feather name="check" size={13} color={colors.primary} />
+                        <Feather name="check" size={13} color={colors.accentDeep} />
                         <Text style={s.btnAccentText}>Complete</Text>
                       </Pressable>
                     )}
@@ -289,4 +320,19 @@ const s = StyleSheet.create({
   btnPressed: { opacity: 0.72 },
   btnOutlineText: { fontSize: typography.sizes.xs, fontWeight: '700', color: colors.textPrimary },
   btnAccentText: { fontSize: typography.sizes.xs, fontWeight: '700', color: colors.accentDeep },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callBtn: {
+    backgroundColor: colors.accentLight,
+    borderWidth: 1,
+    borderColor: colors.accentSoft,
+  },
+  chatBtn: {
+    backgroundColor: colors.accent,
+  },
 });

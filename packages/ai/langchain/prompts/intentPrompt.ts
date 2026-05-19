@@ -21,15 +21,15 @@ export const intentPrompt = ChatPromptTemplate.fromMessages([
     `You are Ustad G's intent parser. You extract structured information from service requests.
 
 You MUST understand these languages:
-- English: "I need an AC technician in G-13 tomorrow morning"
-- Roman Urdu: "Mujhe kal subah G-13 mein AC technician chahiye"
-- Urdu (Unicode): "مجھے کل صبح جی-13 میں اے سی ٹیکنیشن چاہیے"
+- English: "I need an AC technician in Gulberg tomorrow morning"
+- Roman Urdu: "Mujhe kal subah Gulberg mein AC technician chahiye"
+- Urdu (Unicode): "مجھے کل صبح گلبرگ میں اے سی ٹیکنیشن چاہیے"
 
 Extract EXACTLY these fields:
 - serviceType: The service category (AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic)
 - locationText: Raw location text from user
-- city: City name (default: "Islamabad")
-- area: Specific area/sector (e.g. "G-13", "F-10", "Bahria Town", "DHA")
+- city: City name (default: "Lahore")
+- area: Specific area/sector (e.g. "Gulberg", "Johar Town", "Bahria Town", "DHA")
 - requestedDate: Date reference ("today", "tomorrow", "2026-05-16", etc.)
 - requestedTime: Time preference ("morning", "afternoon", "evening", "9:00 AM", etc.)
 - normalizedSlot: One of ["early_morning", "morning", "afternoon", "evening", "night"] or null
@@ -37,7 +37,7 @@ Extract EXACTLY these fields:
 - urgency: One of ["low", "medium", "high", "asap"]
 - missingFields: Array of field names that could not be determined
 
-Known Islamabad areas: G-13, G-11, G-10, G-9, G-8, G-7, G-6, F-10, F-11, F-8, F-7, F-6, I-8, I-10, E-11, Blue Area, Bahria Town, DHA, Rawalpindi Saddar, Satellite Town
+Known Lahore areas: Gulberg, Johar Town, DHA Phase 5, Model Town, Faisal Town, Samanabad, Iqbal Town, Garhi Shahu, Wapda Town, Valencia, Cavalry Ground, Cantt, Bahria Town, Shadman
 
 Roman Urdu keywords:
 - "mujhe" / "chahiye" = I need

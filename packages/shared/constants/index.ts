@@ -45,7 +45,7 @@ export const LANGUAGES = ['en', 'ur', 'roman_urdu'] as const;
 export type Language = typeof LANGUAGES[number];
 
 // Default city for MVP
-export const DEFAULT_CITY = 'Islamabad';
+export const DEFAULT_CITY = 'Lahore';
 
 // Edge Function timeout
 export const EDGE_FUNCTION_TIMEOUT_MS = 25_000;

@@ -1,10 +1,10 @@
 /**
- * SavedLocationsScreen — Profile sub-screen
- * Manage saved addresses (home, work, favourites).
- * Consistent design tokens & locked header pattern.
+ * SavedLocationsScreen — Fully dynamic, persisted to Supabase
+ * All locations stored in profiles.saved_locations (JSONB)
+ * No hardcoded entries — everything loads from DB
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Alert,
   Pressable,
@@ -15,11 +15,12 @@ import {
   TextInput,
   View,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import LockedHeader from '../components/ui/LockedHeader';
+import LocationPickerModal from '../components/ui/LocationPickerModal';
 import { useAuthStore } from '../store/authStore';
 import {
   colors,
@@ -38,66 +39,74 @@ interface SavedLocation {
   label: string;
   address: string;
   isDefault?: boolean;
+  latitude?: number;
+  longitude?: number;
 }
 
-const ISLAMABAD_AREAS = [
-  'G-13', 'G-11', 'G-10', 'G-9', 'G-8', 'G-7', 'G-6',
-  'F-10', 'F-11', 'F-8', 'F-7', 'F-6',
-  'I-8', 'I-10', 'I-14', 'I-9',
-  'E-11', 'E-7',
-  'Blue Area', 'Bahria Town', 'DHA Phase 1', 'DHA Phase 2',
-  'Rawalpindi Saddar', 'Satellite Town',
-];
-
 export default function SavedLocationsScreen() {
-  const router = useRouter();
   const { profile, updateProfile } = useAuthStore();
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const [locations, setLocations] = useState<SavedLocation[]>([
-    {
-      id: '1',
-      icon: 'home',
-      label: 'Home',
-      address: profile?.area || 'Not set',
-      isDefault: true,
-    },
-    {
-      id: '2',
-      icon: 'briefcase',
-      label: 'Work',
-      address: 'Not set',
-    },
-  ]);
+  // ── Load locations from profile ──
+  const [locations, setLocations] = useState<SavedLocation[]>([]);
 
+  useEffect(() => {
+    // Load saved locations from profile's JSONB field
+    const saved = profile?.saved_locations;
+    if (Array.isArray(saved) && saved.length > 0) {
+      setLocations(saved as SavedLocation[]);
+    } else {
+      setLocations([]);
+    }
+  }, [profile?.saved_locations]);
+
+  // ── Persist to Supabase ──
+  const persistLocations = useCallback(async (newLocations: SavedLocation[]) => {
+    setIsSaving(true);
+    try {
+      await updateProfile({ saved_locations: newLocations });
+    } catch (e) {
+      console.warn('Failed to save locations:', e);
+    } finally {
+      setIsSaving(false);
+    }
+  }, [updateProfile]);
+
+  // ── Add/Edit Modal state ──
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newAddress, setNewAddress] = useState('');
-  const [areaPickerVisible, setAreaPickerVisible] = useState(false);
   const [editingLocationId, setEditingLocationId] = useState<string | null>(null);
+  const [mapPickerForModal, setMapPickerForModal] = useState(false);
 
-  const handleAddLocation = () => {
+  const handleAddLocation = async () => {
     if (!newLabel.trim() || !newAddress.trim()) {
       Alert.alert('Error', 'Please enter both a label and address.');
       return;
     }
 
+    let updated: SavedLocation[];
+
     if (editingLocationId) {
-      setLocations(prev =>
-        prev.map(loc =>
-          loc.id === editingLocationId
-            ? { ...loc, label: newLabel.trim(), address: newAddress.trim() }
-            : loc
-        )
+      updated = locations.map(loc =>
+        loc.id === editingLocationId
+          ? { ...loc, label: newLabel.trim(), address: newAddress.trim() }
+          : loc
       );
     } else {
       const newLoc: SavedLocation = {
         id: Date.now().toString(),
-        icon: 'map-pin',
+        icon: getIconForLabel(newLabel.trim()),
         label: newLabel.trim(),
         address: newAddress.trim(),
+        isDefault: locations.length === 0, // first one is default
       };
-      setLocations(prev => [...prev, newLoc]);
+      updated = [...locations, newLoc];
     }
+
+    setLocations(updated);
+    await persistLocations(updated);
 
     setNewLabel('');
     setNewAddress('');
@@ -106,32 +115,59 @@ export default function SavedLocationsScreen() {
   };
 
   const handleDelete = (id: string) => {
-    Alert.alert('Remove Location', 'Are you sure?', [
+    Alert.alert('Remove Location', 'Are you sure you want to remove this location?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
         style: 'destructive',
-        onPress: () => setLocations(prev => prev.filter(l => l.id !== id)),
+        onPress: async () => {
+          const updated = locations.filter(l => l.id !== id);
+          // If deleted the default, set the first remaining as default
+          if (updated.length > 0 && !updated.some(l => l.isDefault)) {
+            updated[0].isDefault = true;
+          }
+          setLocations(updated);
+          await persistLocations(updated);
+        },
       },
     ]);
   };
 
-  const handleSetDefault = (id: string) => {
+  const handleSetDefault = async (id: string) => {
     const loc = locations.find(l => l.id === id);
-    if (loc && loc.address !== 'Not set') {
-      setLocations(prev =>
-        prev.map(l => ({ ...l, isDefault: l.id === id }))
-      );
-      updateProfile({ area: loc.address });
-    }
+    if (!loc || loc.address === 'Not set') return;
+
+    const updated = locations.map(l => ({ ...l, isDefault: l.id === id }));
+    setLocations(updated);
+
+    // Also update the profile's main area
+    await updateProfile({
+      area: loc.address,
+      saved_locations: updated,
+      ...(loc.latitude ? { latitude: loc.latitude } : {}),
+      ...(loc.longitude ? { longitude: loc.longitude } : {}),
+    });
   };
 
   const handleEditLocation = (loc: SavedLocation) => {
     setEditingLocationId(loc.id);
     setNewLabel(loc.label);
-    setNewAddress(loc.address === 'Not set' ? '' : loc.address);
+    setNewAddress(loc.address);
     setAddModalVisible(true);
   };
+
+  // Auto-pick icon based on label
+  const getIconForLabel = (label: string): FeatherIconName => {
+    const l = label.toLowerCase();
+    if (l.includes('home')) return 'home';
+    if (l.includes('work') || l.includes('office')) return 'briefcase';
+    if (l.includes('gym') || l.includes('fitness')) return 'activity';
+    if (l.includes('school') || l.includes('uni')) return 'book';
+    if (l.includes('park')) return 'sun';
+    return 'map-pin';
+  };
+
+  const defaultLoc = locations.find(l => l.isDefault);
 
   return (
     <View style={s.root}>
@@ -141,7 +177,7 @@ export default function SavedLocationsScreen() {
       <SafeAreaView style={s.headerSafe} edges={['top']}>
         <LockedHeader
           title="Saved Locations"
-          subtitle={`${locations.length} places`}
+          subtitle={`${locations.length} ${locations.length === 1 ? 'place' : 'places'}`}
           showBack={true}
           rightElement={
             <Pressable
@@ -173,8 +209,37 @@ export default function SavedLocationsScreen() {
             <Text style={s.currentLabel}>Current Area</Text>
             <Text style={s.currentAddress}>{profile?.area || 'Not set'}</Text>
           </View>
-          <View style={s.activeDot} />
+          {isSaving ? (
+            <ActivityIndicator size="small" color={colors.accent} />
+          ) : (
+            <View style={s.activeDot} />
+          )}
         </View>
+
+        {/* Empty state */}
+        {locations.length === 0 && (
+          <View style={[s.emptyCard, shadows.sm]}>
+            <View style={s.emptyIcon}>
+              <Feather name="map-pin" size={32} color={colors.accent} />
+            </View>
+            <Text style={s.emptyTitle}>No Saved Locations</Text>
+            <Text style={s.emptySub}>
+              Add your frequently visited places for quick access
+            </Text>
+            <Pressable
+              style={s.emptyAddBtn}
+              onPress={() => {
+                setEditingLocationId(null);
+                setNewLabel('');
+                setNewAddress('');
+                setAddModalVisible(true);
+              }}
+            >
+              <Feather name="plus" size={16} color="#FFF" />
+              <Text style={s.emptyAddText}>Add Location</Text>
+            </Pressable>
+          </View>
+        )}
 
         {/* Location Cards */}
         {locations.map((loc) => (
@@ -182,7 +247,7 @@ export default function SavedLocationsScreen() {
             <View style={s.locRow}>
               <View style={[s.locIcon, loc.isDefault && s.locIconDefault]}>
                 <Feather
-                  name={loc.icon}
+                  name={loc.icon as FeatherIconName}
                   size={18}
                   color={loc.isDefault ? colors.accent : colors.textSecondary}
                 />
@@ -200,13 +265,15 @@ export default function SavedLocationsScreen() {
               </View>
             </View>
             <View style={s.locActions}>
-              <Pressable
-                style={s.locActionBtn}
-                onPress={() => handleSetDefault(loc.id)}
-              >
-                <Feather name="check-circle" size={14} color={colors.textSecondary} />
-                <Text style={s.locActionText}>Set Default</Text>
-              </Pressable>
+              {!loc.isDefault && (
+                <Pressable
+                  style={s.locActionBtn}
+                  onPress={() => handleSetDefault(loc.id)}
+                >
+                  <Feather name="check-circle" size={14} color={colors.textSecondary} />
+                  <Text style={s.locActionText}>Set Default</Text>
+                </Pressable>
+              )}
               <Pressable
                 style={s.locActionBtn}
                 onPress={() => handleEditLocation(loc)}
@@ -225,95 +292,83 @@ export default function SavedLocationsScreen() {
           </View>
         ))}
 
-        {/* Quick area selection */}
-        <View style={s.quickSection}>
-          <Text style={s.quickTitle}>Quick Add — Islamabad Areas</Text>
-          <View style={s.areaChips}>
-            {ISLAMABAD_AREAS.slice(0, 12).map(area => (
-              <Pressable
-                key={area}
-                style={[
-                  s.areaChip,
-                  profile?.area === area && s.areaChipActive,
-                ]}
-                onPress={() => {
-                  updateProfile({ area });
-                }}
-              >
-                <Text style={[
-                  s.areaChipText,
-                  profile?.area === area && s.areaChipTextActive,
-                ]}>
-                  {area}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
+        {/* Pick from Map button */}
+        {locations.length > 0 && (
+          <Pressable
+            style={[s.mapPickBtn, shadows.sm]}
+            onPress={() => setShowMapPicker(true)}
+          >
+            <View style={s.mapPickIcon}>
+              <Feather name="map" size={20} color={colors.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.mapPickTitle}>📍 Add from Map</Text>
+              <Text style={s.mapPickSub}>Search or tap to pick a new location</Text>
+            </View>
+            <Feather name="chevron-right" size={18} color={colors.textTertiary} />
+          </Pressable>
+        )}
       </ScrollView>
 
-      {/* ══ ADD/EDIT MODAL ═════════════════════════════════════════════ */}
+      {/* ══ ADD/EDIT MODAL ═══════════════════════════════════════════ */}
       <Modal
         visible={addModalVisible}
         transparent
         animationType="slide"
         onRequestClose={() => setAddModalVisible(false)}
       >
-        <View style={m.overlay}>
-          <View style={m.sheet}>
-            <View style={m.handle} />
-            <Text style={m.title}>
+        <View style={modal.overlay}>
+          <Pressable style={{ flex: 1 }} onPress={() => setAddModalVisible(false)} />
+          <View style={modal.sheet}>
+            <View style={modal.handle} />
+            <Text style={modal.title}>
               {editingLocationId ? 'Edit Location' : 'Add New Location'}
             </Text>
 
-            <Text style={m.label}>Label</Text>
+            <Text style={modal.label}>Label</Text>
             <TextInput
-              style={m.input}
+              style={modal.input}
               value={newLabel}
               onChangeText={setNewLabel}
               placeholder="e.g. Home, Work, Gym"
               placeholderTextColor={colors.placeholder}
             />
 
-            <Text style={m.label}>Address / Area</Text>
+            <Text style={modal.label}>Address / Area</Text>
             <TextInput
-              style={m.input}
+              style={modal.input}
               value={newAddress}
               onChangeText={setNewAddress}
-              placeholder="e.g. G-13, Islamabad"
+              placeholder="Type address or pick from map"
               placeholderTextColor={colors.placeholder}
             />
 
-            {/* Quick area chips inside modal */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={m.chipScroll}>
-              <View style={m.chipRow}>
-                {ISLAMABAD_AREAS.map(area => (
-                  <Pressable
-                    key={area}
-                    style={[s.areaChip, newAddress === area && s.areaChipActive]}
-                    onPress={() => setNewAddress(area)}
-                  >
-                    <Text style={[s.areaChipText, newAddress === area && s.areaChipTextActive]}>
-                      {area}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </ScrollView>
+            {/* Pick from map */}
+            <Pressable
+              style={modal.mapBtn}
+              onPress={() => {
+                setAddModalVisible(false);
+                setMapPickerForModal(true);
+                setShowMapPicker(true);
+              }}
+            >
+              <Feather name="map" size={14} color={colors.accent} />
+              <Text style={modal.mapBtnText}>📍 Pick from Map</Text>
+            </Pressable>
 
-            <View style={m.actions}>
+            <View style={modal.actions}>
               <Pressable
-                style={m.cancelBtn}
+                style={modal.cancelBtn}
                 onPress={() => {
                   setAddModalVisible(false);
                   setEditingLocationId(null);
                 }}
               >
-                <Text style={m.cancelText}>Cancel</Text>
+                <Text style={modal.cancelText}>Cancel</Text>
               </Pressable>
-              <Pressable style={m.saveBtn} onPress={handleAddLocation}>
+              <Pressable style={modal.saveBtn} onPress={handleAddLocation}>
                 <Feather name="check" size={16} color={colors.primary} />
-                <Text style={m.saveText}>
+                <Text style={modal.saveText}>
                   {editingLocationId ? 'Update' : 'Add Location'}
                 </Text>
               </Pressable>
@@ -321,41 +376,54 @@ export default function SavedLocationsScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* ── Map Picker ── */}
+      <LocationPickerModal
+        visible={showMapPicker}
+        onClose={() => {
+          setShowMapPicker(false);
+          setMapPickerForModal(false);
+        }}
+        initialLatitude={profile?.latitude}
+        initialLongitude={profile?.longitude}
+        initialArea={profile?.area}
+        onSave={async ({ latitude, longitude, area, city }) => {
+          // Update profile main location
+          await updateProfile({ latitude, longitude, area, city: city || profile?.city });
+          setShowMapPicker(false);
+
+          if (mapPickerForModal) {
+            // If opened from modal, fill the address field and reopen modal
+            setNewAddress(area);
+            setMapPickerForModal(false);
+            setAddModalVisible(true);
+          } else {
+            // Direct add: create a new saved location entry
+            const newLoc: SavedLocation = {
+              id: Date.now().toString(),
+              icon: 'map-pin',
+              label: area || 'Map Location',
+              address: area,
+              isDefault: locations.length === 0,
+              latitude,
+              longitude,
+            };
+            const updated = [...locations, newLoc];
+            setLocations(updated);
+            await persistLocations(updated);
+          }
+        }}
+      />
     </View>
   );
 }
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
-
-  /* Header */
   headerSafe: {
-    backgroundColor: colors.background,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.ms, flex: 1 },
-  backBtn: {
-    width: 40, height: 40, borderRadius: 20,
-    backgroundColor: colors.surface,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: colors.border,
-  },
-  headingCol: { flexDirection: 'column', gap: 2 },
-  headerBrand: {
-    fontSize: 26, fontWeight: '800',
-    color: colors.textPrimary, letterSpacing: -0.5,
-  },
-  headerSub: {
-    fontSize: typography.sizes.xs, fontWeight: '600',
-    color: colors.textTertiary,
   },
   addBtn: {
     width: 40, height: 40, borderRadius: 20,
@@ -364,7 +432,6 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: colors.accentSoft,
   },
 
-  /* Scroll */
   scroll: { paddingTop: spacing.md, paddingHorizontal: spacing.md },
 
   /* Current banner */
@@ -401,6 +468,45 @@ const s = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.5,
     shadowRadius: 4,
+  },
+
+  /* Empty state */
+  emptyCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.xl,
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  emptyIcon: {
+    width: 72, height: 72, borderRadius: 36,
+    backgroundColor: colors.accentLight,
+    alignItems: 'center', justifyContent: 'center',
+    marginBottom: spacing.md,
+    borderWidth: 1.5, borderColor: colors.accentSoft,
+  },
+  emptyTitle: {
+    fontSize: 17, fontWeight: '800',
+    color: colors.textPrimary, marginBottom: 6,
+  },
+  emptySub: {
+    fontSize: 13, fontWeight: '500',
+    color: colors.textSecondary, textAlign: 'center',
+    lineHeight: 20, marginBottom: spacing.lg,
+  },
+  emptyAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 14,
+  },
+  emptyAddText: {
+    fontSize: 15, fontWeight: '700', color: '#FFF',
   },
 
   /* Location Cards */
@@ -474,38 +580,34 @@ const s = StyleSheet.create({
     color: colors.textSecondary,
   },
 
-  /* Quick area section */
-  quickSection: { marginTop: spacing.md },
-  quickTitle: {
-    fontSize: typography.sizes.xs, fontWeight: '700',
-    color: colors.textTertiary, textTransform: 'uppercase',
-    letterSpacing: 0.8, marginBottom: spacing.sm,
-  },
-  areaChips: {
+  /* Map pick button */
+  mapPickBtn: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: '#FFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginTop: spacing.sm,
   },
-  areaChip: {
-    paddingHorizontal: 14, paddingVertical: 8,
-    borderRadius: radii.chip,
-    backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.border,
+  mapPickIcon: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: colors.accentLight,
+    alignItems: 'center', justifyContent: 'center',
   },
-  areaChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+  mapPickTitle: {
+    fontSize: 15, fontWeight: '700',
+    color: colors.textPrimary, marginBottom: 2,
   },
-  areaChipText: {
-    fontSize: typography.sizes.xs, fontWeight: '600',
+  mapPickSub: {
+    fontSize: 12, fontWeight: '500',
     color: colors.textSecondary,
-  },
-  areaChipTextActive: {
-    color: colors.textOnPrimary,
   },
 });
 
-const m = StyleSheet.create({
+const modal = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: colors.overlay,
@@ -546,12 +648,22 @@ const m = StyleSheet.create({
     marginBottom: spacing.md,
     minHeight: 50,
   },
-  chipScroll: {
+  mapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.accentLight,
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: radii.chip,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignSelf: 'flex-start',
     marginBottom: spacing.lg,
   },
-  chipRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
+  mapBtnText: {
+    fontSize: 13, fontWeight: '800',
+    color: colors.accentDeep,
   },
   actions: {
     flexDirection: 'row',

@@ -37,7 +37,7 @@ export default function AppScreen({
 }: AppScreenProps) {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
       <View style={styles.root}>
 
         {/* Subtle top-right yellow glow — new_design.md §3 */}
@@ -55,7 +55,7 @@ export default function AppScreen({
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: '#FFFFFF',
   },
   root: {
     flex: 1,

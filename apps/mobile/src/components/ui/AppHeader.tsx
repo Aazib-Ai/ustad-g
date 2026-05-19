@@ -102,6 +102,11 @@ export default function AppHeader({
 const styles = StyleSheet.create({
   container: {
     paddingBottom: spacing.ms,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0EDE6',
+    marginHorizontal: -16,
+    paddingHorizontal: 16,
   },
   row: {
     flexDirection: 'row',

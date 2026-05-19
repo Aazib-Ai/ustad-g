@@ -5,7 +5,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AppScreen, AppHeader, SectionHeader, SecondaryButton, EmptyState } from '../components/ui';
 import { BookingCard } from '../components/features';
@@ -80,7 +80,7 @@ export default function ProviderPortalScreen() {
           <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.xxxl }} />
         ) : !providerData ? (
           <EmptyState
-            icon="🏪"
+            iconName="alert-circle"
             title="No provider profile"
             message="Your account is not linked to a provider profile yet."
           />
@@ -98,7 +98,7 @@ export default function ProviderPortalScreen() {
             </View>
 
             {/* Upcoming Bookings */}
-            <SectionHeader title="Upcoming Bookings" actionLabel={bookings.length ? 'View All' : undefined} onAction={() => {}} />
+            <SectionHeader title="Upcoming Bookings" actionLabel={bookings.length ? 'View All' : undefined} onAction={() => router.push('/(provider-tabs)/provider-jobs' as any)} />
             {bookings.length === 0 ? (
               <Text style={styles.emptyText}>No upcoming bookings.</Text>
             ) : (
@@ -120,8 +120,8 @@ export default function ProviderPortalScreen() {
 
             {/* Availability */}
             <SectionHeader title="Manage Availability" />
-            <SecondaryButton title="📅 Edit Available Slots" accent onPress={() => {}} style={styles.manageBtn} />
-            <SecondaryButton title="🔧 Edit Services & Pricing" onPress={() => {}} style={styles.manageBtn} />
+            <SecondaryButton title="📅 Edit Available Slots" accent onPress={() => Alert.alert('Coming Soon', 'Slot management will be available in the next update.')} style={styles.manageBtn} />
+            <SecondaryButton title="🔧 Edit Services & Pricing" onPress={() => Alert.alert('Coming Soon', 'Service & pricing editor will be available in the next update.')} style={styles.manageBtn} />
           </>
         )}
       </ScrollView>

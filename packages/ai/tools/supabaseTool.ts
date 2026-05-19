@@ -44,7 +44,7 @@ function getAdminClient(): SupabaseClient {
 /** Input for provider search */
 export const ProviderSearchInputSchema = z.object({
   serviceType: z.string().describe('Service category name, e.g. "AC Technician"'),
-  city: z.string().default('Islamabad'),
+  city: z.string().default('Lahore'),
   area: z.string().nullable().default(null),
   status: z.enum(['available', 'busy', 'offline']).default('available'),
   limit: z.number().int().min(1).max(50).default(10),
@@ -70,6 +70,7 @@ export async function searchProviders(
       trust_score, profile_image_url,
       service_categories!inner(name, slug)
     `)
+    .not('user_id', 'is', null)
     .eq('status', input.status)
     .eq('city', input.city);
 

@@ -30,7 +30,6 @@ export { default as ProviderPortalScreen } from './ProviderPortalScreen';
 
 // Profile sub-screens
 export { default as PersonalInfoScreen } from './PersonalInfoScreen';
-export { default as NotificationsScreen } from './NotificationsScreen';
 export { default as SavedLocationsScreen } from './SavedLocationsScreen';
 export { default as LanguageScreen } from './LanguageScreen';
 export { default as PrivacySecurityScreen } from './PrivacySecurityScreen';
@@ -41,3 +40,9 @@ export { default as ProviderDashboardScreen } from './ProviderDashboardScreen';
 export { default as ProviderJobsScreen } from './ProviderJobsScreen';
 export { default as ProviderMessagesScreen } from './ProviderMessagesScreen';
 export { default as ProviderProfileScreen } from './ProviderProfileScreen';
+
+// Real-time Chat
+export { default as ChatDetailScreen } from './ChatDetailScreen';
+
+// Admin screens
+export { default as AdminDashboardScreen } from './AdminDashboardScreen';

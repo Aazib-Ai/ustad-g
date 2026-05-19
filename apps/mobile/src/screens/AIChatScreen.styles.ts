@@ -136,18 +136,19 @@ export default StyleSheet.create({
     fontWeight: '700', fontSize: 13,
   },
 
-  /* Suggestion chips inside bubble */
+  /* Suggestion chips inside bubble — pill style */
   suggestRow: {
     flexDirection: 'row', flexWrap: 'wrap',
-    marginTop: spacing.sm, gap: 6,
+    marginTop: spacing.sm, gap: 8,
   },
   chip: {
-    paddingVertical: 7, paddingHorizontal: 14,
-    borderRadius: 20, backgroundColor: colors.background,
-    borderWidth: 1, borderColor: colors.border,
+    paddingVertical: 9, paddingHorizontal: 16,
+    borderRadius: 22, backgroundColor: colors.surface,
+    borderWidth: 1.2, borderColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
   },
   chipText: {
-    fontSize: 12, color: colors.textPrimary, fontWeight: '600',
+    fontSize: 13, color: colors.textPrimary, fontWeight: '700',
   },
 
   /* Quick action chips above input */
@@ -156,10 +157,10 @@ export default StyleSheet.create({
     paddingVertical: 8,
   },
   quickChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingVertical: 8, paddingHorizontal: 14,
-    borderRadius: 20, backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingVertical: 9, paddingHorizontal: 16,
+    borderRadius: 22, backgroundColor: colors.surface,
+    borderWidth: 1.2, borderColor: colors.border,
     marginRight: 8,
   },
   quickChipActive: {
@@ -167,7 +168,7 @@ export default StyleSheet.create({
     borderColor: colors.accent,
   },
   quickChipText: {
-    fontSize: 12, fontWeight: '600', color: colors.textPrimary,
+    fontSize: 13, fontWeight: '700', color: colors.textPrimary,
   },
 
   /* Thinking state */

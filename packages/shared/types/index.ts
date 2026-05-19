@@ -33,9 +33,24 @@ export interface Profile {
   role: 'customer' | 'provider' | 'admin';
   city?: string;
   area?: string;
+  latitude?: number;
+  longitude?: number;
   avatar_url?: string;
+  saved_locations?: SavedLocationItem[];
+  is_blocked?: boolean;
   created_at: string;   // timestamptz
   updated_at: string;   // timestamptz (auto-updated via trigger)
+}
+
+/** A single saved location entry (stored as JSONB array in profiles) */
+export interface SavedLocationItem {
+  id: string;
+  label: string;        // e.g. "Home", "Work", "Gym"
+  address: string;      // human-readable area/address
+  icon: string;         // Feather icon name
+  isDefault?: boolean;
+  latitude?: number;
+  longitude?: number;
 }
 
 /**
@@ -60,7 +75,7 @@ export interface Provider {
   user_id?: string;             // → profiles(id), nullable
   business_name: string;
   category_id: string;          // → service_categories(id)
-  city: string;                 // default 'Islamabad'
+  city: string;                 // default 'Lahore'
   area: string;
   address?: string;
   latitude?: number;            // double precision

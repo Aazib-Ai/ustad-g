@@ -2,8 +2,9 @@
  * apps/mobile/src/app/(auth)/register.tsx
  *
  * Register route — connects SignupScreen to Expo Router.
- * After signup, saves role to profile, then ALWAYS goes to user flow.
- * Even providers start in user flow and switch from Profile tab.
+ * After signup, saves role to profile, then routes based on role:
+ *   - Provider → profile-setup (to collect business details)
+ *   - Customer → (tabs)/home
  */
 
 import { useRouter } from 'expo-router';
@@ -26,8 +27,13 @@ export default function RegisterRoute() {
       });
     }
 
-    // Always go to user flow after signup (providers switch from Profile tab)
-    router.replace('/(tabs)/home');
+    if (role === 'provider') {
+      // Providers must complete their business profile setup first
+      router.replace({ pathname: '/(auth)/profile-setup', params: { role: 'provider' } });
+    } else {
+      // Customers go directly to the home screen
+      router.replace('/(tabs)/home');
+    }
   };
 
   return (

@@ -18,10 +18,25 @@ import { useAuthStore } from '../store/authStore';
 import { colors, radii, shadows, spacing, typography, LIST_BOTTOM_PADDING } from '../theme';
 import type { Provider } from '../../../../packages/shared/types';
 
-// ─── Constants ───────────────────────────────────────────────────────
-const SERVICE_CHIPS = [
+// ─── Constants & Maps ────────────────────────────────────────────────
+const CATEGORY_MAP: Record<string, { label: string; icon: string }> = {
+  'ac-technician': { label: 'AC Repair', icon: 'wind' },
+  'electrician': { label: 'Electric', icon: 'zap' },
+  'plumber': { label: 'Plumber', icon: 'droplet' },
+  'painter': { label: 'Painter', icon: 'edit-3' },
+  'carpenter': { label: 'Carpenter', icon: 'tool' },
+  'cleaner': { label: 'Cleaning', icon: 'trash-2' },
+  'mechanic': { label: 'Mechanic', icon: 'settings' },
+  'tutor': { label: 'Tutor', icon: 'book' },
+  'beautician': { label: 'Beautician', icon: 'scissors' },
+  'gardener': { label: 'Gardener', icon: 'sun' },
+  'security-guard': { label: 'Security', icon: 'shield' },
+  'driver': { label: 'Driver', icon: 'truck' },
+};
+
+const SERVICE_CHIPS_FALLBACK = [
   { slug: 'all',           label: 'All',         icon: 'grid'     as const },
-  { slug: 'ac_technician', label: 'AC Repair',   icon: 'wind'     as const },
+  { slug: 'ac-technician', label: 'AC Repair',   icon: 'wind'     as const },
   { slug: 'electrician',   label: 'Electric',    icon: 'zap'      as const },
   { slug: 'plumber',       label: 'Plumber',     icon: 'droplet'  as const },
   { slug: 'painter',       label: 'Painter',     icon: 'edit-3'   as const },
@@ -30,9 +45,10 @@ const SERVICE_CHIPS = [
   { slug: 'mechanic',      label: 'Mechanic',    icon: 'settings' as const },
 ];
 
-const ISLAMABAD_AREAS = [
-  'G-13','G-11','G-10','G-9','F-10','F-11','F-8','F-7',
-  'I-8','I-10','I-14','Blue Area','Bahria Town','E-11','DHA','Rawalpindi',
+const LAHORE_AREAS = [
+  'Gulberg', 'DHA Phase 5', 'Johar Town', 'Model Town',
+  'Iqbal Town', 'Samanabad', 'WAPDA Town', 'Bahria Town',
+  'Cavalry Ground', 'Garden Town',
 ];
 
 type SortKey = 'trust_score' | 'rating' | 'price_asc' | 'price_desc';
@@ -46,6 +62,7 @@ export default function ServiceBrowseScreen() {
   const params = useLocalSearchParams<{ slug?: string; label?: string }>();
   const isTab = !params.slug;
 
+  const [categories, setCategories] = useState<{ slug: string; label: string; icon: any }[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [filtered, setFiltered] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,7 +85,37 @@ export default function ServiceBrowseScreen() {
 
   const hasDrawerFilters = drawerFilterCount > 0;
 
-  // ── Fetch ─────────────────────────────────────────────────────────
+  // ── Fetch Categories ──────────────────────────────────────────────
+  useEffect(() => {
+    const fetchCategories = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('service_categories')
+          .select('slug, name')
+          .eq('is_active', true);
+
+        if (data && data.length > 0) {
+          const mapped = data.map((cat: any) => {
+            const mappedInfo = CATEGORY_MAP[cat.slug];
+            return {
+              slug: cat.slug,
+              label: mappedInfo?.label || cat.name,
+              icon: (mappedInfo?.icon || 'grid') as any,
+            };
+          });
+          setCategories([{ slug: 'all', label: 'All', icon: 'grid' as any }, ...mapped]);
+        } else {
+          setCategories(SERVICE_CHIPS_FALLBACK);
+        }
+      } catch (e) {
+        console.warn('[ServiceBrowse] Error loading categories:', e);
+        setCategories(SERVICE_CHIPS_FALLBACK);
+      }
+    };
+    fetchCategories();
+  }, []);
+
+  // ── Fetch Providers ───────────────────────────────────────────────
   useEffect(() => {
     if (isGuest) { setLoading(false); return; }
     const fetch = async () => {
@@ -77,6 +124,8 @@ export default function ServiceBrowseScreen() {
         let q = supabase
           .from('providers')
           .select('*, service_categories!inner(name, slug, icon)')
+          .not('user_id', 'is', null) // Only show registered providers
+          .eq('status', 'available')
           .order('trust_score', { ascending: false });
         if (activeSlug && activeSlug !== 'all') {
           q = q.eq('service_categories.slug', activeSlug);
@@ -125,7 +174,7 @@ export default function ServiceBrowseScreen() {
     setActiveSlug('all');
   }, []);
 
-  const headerLabel = SERVICE_CHIPS.find(s => s.slug === activeSlug)?.label || params.label || 'All Services';
+  const headerLabel = categories.find(s => s.slug === activeSlug)?.label || params.label || 'All Services';
 
   return (
     <View style={styles.root}>
@@ -178,7 +227,7 @@ export default function ServiceBrowseScreen() {
           contentContainerStyle={styles.chipsRow}
           style={styles.chipsScroll}
         >
-          {SERVICE_CHIPS.map(chip => {
+          {categories.map(chip => {
             const active = activeSlug === chip.slug;
             const bg     = active ? colors.primary : '#FFFFFF';
             const border = active ? colors.primary : colors.border;
@@ -325,7 +374,7 @@ export default function ServiceBrowseScreen() {
                 </Pressable>
               )}
               <View style={styles.areaGrid}>
-                {ISLAMABAD_AREAS.map(area => {
+                {LAHORE_AREAS.map(area => {
                   const active = selectedArea === area;
                   return (
                     <Pressable

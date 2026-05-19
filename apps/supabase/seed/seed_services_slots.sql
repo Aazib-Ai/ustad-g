@@ -11,7 +11,7 @@
 
 INSERT INTO provider_services (provider_id, service_name, description, base_price) VALUES
 
--- CoolTech AC Services (★ demo provider)
+-- Lahore AC Masters (★ demo provider)
 ('b0000000-0000-0000-0000-000000000001', 'AC Installation', 'Complete split AC installation with copper piping', 3500),
 ('b0000000-0000-0000-0000-000000000001', 'AC Repair & Service', 'Diagnosis, repair, and deep cleaning of all AC types', 2000),
 ('b0000000-0000-0000-0000-000000000001', 'AC Gas Refill', 'R-410A and R-22 gas charging with leak detection', 1500),
@@ -143,10 +143,10 @@ INSERT INTO provider_services (provider_id, service_name, description, base_pric
 -- ──────────────────────────────────────────────────────────────────
 -- Uses CURRENT_DATE + n for relative dates (never expire in dev).
 -- Pattern: 3-5 slots per provider per day, 7 days.
--- CoolTech (b..01) gets explicit tomorrow morning slots for demo.
+-- Lahore AC Masters (b..01) gets explicit tomorrow morning slots for demo.
 -- ──────────────────────────────────────────────────────────────────
 
--- ★ CoolTech — Demo-critical slots (tomorrow morning)
+-- ★ Lahore AC Masters — Demo-critical slots (tomorrow morning)
 INSERT INTO availability_slots (provider_id, slot_date, start_time, end_time, status) VALUES
 ('b0000000-0000-0000-0000-000000000001', CURRENT_DATE + 1, '09:00', '10:00', 'available'),
 ('b0000000-0000-0000-0000-000000000001', CURRENT_DATE + 1, '10:00', '11:00', 'available'),

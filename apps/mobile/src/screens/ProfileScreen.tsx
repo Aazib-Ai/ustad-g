@@ -13,6 +13,7 @@
 import React, { useEffect } from 'react';
 import {
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StatusBar,
@@ -26,6 +27,7 @@ import { Feather } from '@expo/vector-icons';
 import LogoImage from '../components/ui/LogoImage';
 import LockedHeader from '../components/ui/LockedHeader';
 import { useAuthStore } from '../store/authStore';
+import { supabase } from '../lib/supabase';
 import {
   colors,
   radii,
@@ -49,8 +51,7 @@ const SETTINGS_ROWS: SettingsRow[] = [
   { iconName: 'user',          label: 'Personal Information', route: '/personal-info' },
   { iconName: 'map-pin',       label: 'Saved Locations',      route: '/saved-locations' },
   { iconName: 'globe',         label: 'Language',             value: 'English', route: '/language' },
-  { iconName: 'bell',          label: 'Notifications',        route: '/notifications' },
-  { iconName: 'lock',          label: 'Privacy & Security',   route: '/privacy-security' },
+  { iconName: 'shield',        label: 'Privacy & Security',   route: '/privacy-security' },
   { iconName: 'help-circle',   label: 'Help & Support',       route: '/support' },
   { iconName: 'log-out',       label: 'Logout',               route: null, danger: true },
 ];
@@ -102,8 +103,25 @@ export default function ProfileScreen() {
         {
           text: 'Switch',
           onPress: async () => {
-            await updateProfile({ role: 'provider' });
-            router.replace('/(provider-tabs)/provider-dashboard');
+            // Check if this user already has a provider record
+            const { data: existingProvider } = await supabase
+              .from('providers')
+              .select('id')
+              .eq('user_id', user!.id)
+              .single();
+
+            if (existingProvider) {
+              // Already a provider before — just switch role
+              await updateProfile({ role: 'provider' });
+              router.replace('/(provider-tabs)/provider-dashboard');
+            } else {
+              // First time switching to provider — collect business details
+              await updateProfile({ role: 'provider' });
+              router.replace({
+                pathname: '/(auth)/profile-setup',
+                params: { role: 'provider' },
+              } as any);
+            }
           },
         },
       ]
@@ -157,10 +175,14 @@ export default function ProfileScreen() {
           /* ═══ AUTHENTICATED VIEW ═══════════════════════════════════ */
           <>
             {/* ── User Card ─────────────────────────────────────────── */}
-            <Pressable style={[s.userCard, shadows.md]}>
-              <View style={s.avatar}>
-                <Text style={s.avatarText}>{rawName.charAt(0).toUpperCase()}</Text>
-              </View>
+            <Pressable style={[s.userCard, shadows.md]} onPress={() => router.push('/personal-info' as any)}>
+              {profile?.avatar_url ? (
+                <Image source={{ uri: profile.avatar_url }} style={s.avatarImg} />
+              ) : (
+                <View style={s.avatar}>
+                  <Text style={s.avatarText}>{rawName.charAt(0).toUpperCase()}</Text>
+                </View>
+              )}
               <View style={s.userInfo}>
                 <Text style={s.userName}>{rawName}</Text>
                 {!!user?.email && (
@@ -185,21 +207,10 @@ export default function ProfileScreen() {
                 )}
               </View>
               <View style={s.editBtn}>
-                <Feather name="edit-2" size={14} color={colors.textSecondary} />
+                <Feather name="eye" size={14} color={colors.textSecondary} />
               </View>
             </Pressable>
 
-            {/* ── Loyalty Card ─────────────────────────────────────── */}
-            <View style={[s.loyaltyCard, shadows.sm]}>
-              <View style={s.loyaltyLeft}>
-                <Text style={s.loyaltyLabel}>Ustad G Loyalty</Text>
-                <Text style={s.loyaltyStatus}>Gold Member</Text>
-                <Text style={s.loyaltySub}>You're in the top 15% of our customers.</Text>
-              </View>
-              <View style={s.loyaltyIcon}>
-                <Feather name="award" size={30} color={colors.accentDeep} />
-              </View>
-            </View>
 
 
             {/* ── Role Switch — available for all users ─────────── */}
@@ -341,6 +352,10 @@ const s = StyleSheet.create({
     shadowRadius: 8,
     elevation: 5,
   },
+  avatarImg: {
+    width: 68, height: 68, borderRadius: 34,
+    borderWidth: 2.5, borderColor: colors.accent,
+  },
   avatarText: { fontSize: 26, fontWeight: '800', color: colors.primary },
   userInfo: { flex: 1 },
   userName: {
@@ -356,37 +371,6 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border,
   },
 
-  /* Loyalty card */
-  loyaltyCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.accentLight,
-    borderRadius: radii.card,
-    borderWidth: 1.5,
-    borderColor: colors.accentSoft,
-    padding: spacing.md,
-    marginHorizontal: spacing.md,
-    marginBottom: spacing.md,
-  },
-  loyaltyLeft: { flex: 1 },
-  loyaltyLabel: {
-    fontSize: typography.sizes.xxs, fontWeight: '700',
-    color: colors.accentDeep, marginBottom: 3,
-    textTransform: 'uppercase', letterSpacing: 0.8,
-  },
-  loyaltyStatus: {
-    fontSize: typography.sizes.lg, fontWeight: '800',
-    color: colors.textPrimary, marginBottom: 3,
-  },
-  loyaltySub: {
-    fontSize: typography.sizes.xs, color: colors.textSecondary, fontWeight: '500',
-  },
-  loyaltyIcon: {
-    width: 52, height: 52, borderRadius: 14,
-    backgroundColor: 'rgba(255, 194, 26, 0.25)',
-    alignItems: 'center', justifyContent: 'center',
-  },
 
   /* Switch to Provider */
   switchCard: {

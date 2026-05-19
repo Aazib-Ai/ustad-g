@@ -192,7 +192,13 @@ export default function SignupScreen({ onNavigateToLogin, onSignupSuccess }: Sig
 
     if (hasError) return;
 
-    const result = await signUp(email.trim(), password, fullName.trim());
+    const result = await signUp(
+      email.trim(),
+      password,
+      fullName.trim(),
+      selectedRole,
+      selectedRole === 'provider' ? phone.trim() : undefined
+    );
 
     if (!result.error) {
       const currentSession = useAuthStore.getState().session;

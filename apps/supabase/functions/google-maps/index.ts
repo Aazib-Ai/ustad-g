@@ -7,7 +7,7 @@
 
 import { handleCors, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { getUser } from '../_shared/auth.ts';
-import { geocode, calculateDistances, ISLAMABAD_AREAS } from '../_shared/geocode.ts';
+import { geocode, calculateDistances, LAHORE_AREAS } from '../_shared/geocode.ts';
 
 Deno.serve(async (req: Request) => {
   const corsRes = handleCors(req);
@@ -24,7 +24,7 @@ Deno.serve(async (req: Request) => {
     switch (action) {
       case 'geocode': {
         const area = body.area as string;
-        const city = (body.city as string) || 'Islamabad';
+        const city = (body.city as string) || 'Lahore';
         if (!area) return errorResponse('area is required');
         const result = await geocode(area, city);
         return jsonResponse(result);
@@ -35,7 +35,7 @@ Deno.serve(async (req: Request) => {
         const lng = body.lng as number;
         if (!lat || !lng) return errorResponse('lat and lng are required');
         const apiKey = Deno.env.get('GOOGLE_GEOCODING_API_KEY');
-        if (!apiKey) return jsonResponse({ address: 'Islamabad, Pakistan', source: 'fallback' });
+        if (!apiKey) return jsonResponse({ address: 'Lahore, Pakistan', source: 'fallback' });
         const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${apiKey}`;
         const res = await fetch(url);
         const data = await res.json();
@@ -59,9 +59,9 @@ Deno.serve(async (req: Request) => {
       }
 
       case 'areas': {
-        // Return list of known Islamabad areas
+        // Return list of known Lahore areas
         return jsonResponse(
-          Object.entries(ISLAMABAD_AREAS).map(([name, coords]) => ({
+          Object.entries(LAHORE_AREAS).map(([name, coords]) => ({
             name, ...coords,
           })),
         );

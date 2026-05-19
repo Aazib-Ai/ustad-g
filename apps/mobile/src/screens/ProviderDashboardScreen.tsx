@@ -4,16 +4,21 @@
  * Matches customer HomeScreen design pattern with locked header.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Animated,
+  Easing,
   Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -37,6 +42,19 @@ export default function ProviderDashboardScreen() {
   const [providerData, setProviderData] = useState<any>(null);
   const [bookings, setBookings] = useState<BookingWithProvider[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isAvailable, setIsAvailable] = useState(true);
+  const [togglingAvailability, setTogglingAvailability] = useState(false);
+
+  // Animated gradient for stat cards
+  const gradientAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(gradientAnim, { toValue: 1, duration: 3000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(gradientAnim, { toValue: 0, duration: 3000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ])
+    ).start();
+  }, []);
 
   const rawName =
     profile?.full_name ||
@@ -48,19 +66,71 @@ export default function ProviderDashboardScreen() {
     if (!user?.id) return;
     setLoading(true);
 
-    const { data: provider } = await supabase
+    console.log('[ProviderDashboard] Fetching provider record for user_id:', user.id);
+    const { data: provider, error } = await supabase
       .from('providers')
       .select('*, service_categories(name, icon)')
       .eq('user_id', user.id)
       .single();
 
+    if (error) {
+      console.warn('[ProviderDashboard] Error fetching provider:', error.message);
+    }
+
     if (provider) {
+      console.log('[ProviderDashboard] Provider record found:', provider);
       setProviderData(provider);
+      setIsAvailable(provider.status === 'available');
       const result = await getProviderBookings(provider.id);
       if (result.data) setBookings(result.data);
+    } else {
+      console.warn('[ProviderDashboard] No provider row found. Auto-creating a default provider profile...');
+      try {
+        const { data: categories } = await supabase
+          .from('service_categories')
+          .select('id')
+          .limit(1);
+        const defaultCatId = categories?.[0]?.id || null;
+
+        const { data: newProvider, error: createError } = await supabase
+          .from('providers')
+          .insert({
+            user_id: user.id,
+            business_name: profile?.full_name || user.email?.split('@')[0] || 'My Business',
+            category_id: defaultCatId,
+            area: profile?.area || 'Gulberg',
+            city: profile?.city || 'Lahore',
+            status: 'available',
+            verified: false,
+            trust_score: 50,
+            rating: 5.0,
+            completed_jobs: 0,
+            response_time_minutes: 30,
+          })
+          .select()
+          .single();
+
+        if (newProvider) {
+          console.log('[ProviderDashboard] Successfully auto-created provider row:', newProvider);
+          const { data: refetchedProvider } = await supabase
+            .from('providers')
+            .select('*, service_categories(name, icon)')
+            .eq('user_id', user.id)
+            .single();
+
+          setProviderData(refetchedProvider || newProvider);
+          setIsAvailable(true);
+          const result = await getProviderBookings(newProvider.id);
+          if (result.data) setBookings(result.data);
+        } else {
+          console.error('[ProviderDashboard] Auto-create failed:', createError?.message);
+        }
+      } catch (err: any) {
+        console.error('[ProviderDashboard] Auto-create exception:', err.message);
+      }
     }
     setLoading(false);
-  }, [user?.id]);
+  }, [user?.id, profile]);
 
   useFocusEffect(useCallback(() => { loadData(); }, [loadData]));
 
@@ -71,9 +141,10 @@ export default function ProviderDashboardScreen() {
     return b.booking_date === today;
   });
 
+  const hasJobs = providerData && providerData.completed_jobs > 0;
   const stats = [
-    { label: 'Trust Score', value: providerData?.trust_score?.toString() || '—', icon: 'shield' as const, color: colors.success },
-    { label: 'Rating', value: providerData ? Number(providerData.rating || 0).toFixed(1) : '—', icon: 'star' as const, color: colors.accent },
+    { label: 'Trust Score', value: hasJobs && providerData.trust_score ? `${providerData.trust_score}%` : '—', icon: 'shield' as const, color: colors.success },
+    { label: 'Rating', value: hasJobs && providerData.rating ? Number(providerData.rating).toFixed(1) : '—', icon: 'star' as const, color: colors.accent },
     { label: 'Jobs Done', value: providerData?.completed_jobs?.toString() || '0', icon: 'check-circle' as const, color: colors.accentDeep },
     { label: 'Upcoming', value: upcomingBookings.length.toString(), icon: 'calendar' as const, color: colors.textPrimary },
   ];
@@ -82,8 +153,31 @@ export default function ProviderDashboardScreen() {
     { icon: 'calendar' as const, label: 'My Jobs', route: '/(provider-tabs)/provider-jobs' },
     { icon: 'message-circle' as const, label: 'Messages', route: '/(provider-tabs)/provider-messages' },
     { icon: 'user' as const, label: 'Profile', route: '/(provider-tabs)/provider-profile' },
-    { icon: 'clock' as const, label: 'Availability', route: null },
   ];
+
+  const handleToggleAvailability = async (val: boolean) => {
+    if (!providerData?.id) {
+      console.warn('[Availability] No provider data found');
+      return;
+    }
+    setTogglingAvailability(true);
+    setIsAvailable(val);
+    const newStatus = val ? 'available' : 'offline';
+    console.log('[Availability] Updating status to:', newStatus, 'for provider:', providerData.id);
+    const { error, data } = await supabase
+      .from('providers')
+      .update({ status: newStatus })
+      .eq('id', providerData.id)
+      .select();
+    if (error) {
+      console.error('[Availability] Update failed:', error.message, error.code, error.details);
+      Alert.alert('Error', `Failed to update availability: ${error.message}`);
+      setIsAvailable(!val);
+    } else {
+      console.log('[Availability] Updated successfully:', data);
+    }
+    setTogglingAvailability(false);
+  };
 
   const formatDate = (d: string) => {
     if (!d) return '';
@@ -136,17 +230,58 @@ export default function ProviderDashboardScreen() {
           </View>
         ) : (
           <>
-            {/* Stats Grid */}
+            {/* Stats Grid — Animated Gradient Cards */}
             <View style={s.statsGrid}>
-              {stats.map((stat, i) => (
-                <View key={i} style={[s.statCard, shadows.sm]}>
-                  <View style={[s.statIconWrap, { backgroundColor: `${stat.color}15` }]}>
-                    <Feather name={stat.icon} size={18} color={stat.color} />
-                  </View>
-                  <Text style={s.statValue}>{stat.value}</Text>
-                  <Text style={s.statLabel}>{stat.label}</Text>
+              {stats.map((stat, i) => {
+                const GRADIENT_COMBOS = [
+                  ['#1C1C1C', '#2D2D2D', '#3A3A3A'] as const,
+                  ['#1A1A2E', '#16213E', '#0F3460'] as const,
+                  ['#2B1B3D', '#3B1D5E', '#4A2175'] as const,
+                  ['#1B2838', '#203A43', '#2C5364'] as const,
+                ];
+                const gradient = GRADIENT_COMBOS[i % GRADIENT_COMBOS.length];
+                return (
+                  <Animated.View
+                    key={i}
+                    style={[s.statCard, shadows.md, { transform: [{ scale: gradientAnim.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.02, 1] }) }] }]}
+                  >
+                    <LinearGradient
+                      colors={[...gradient]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={s.statGradient}
+                    >
+                      <View style={[s.statIconWrap, { backgroundColor: `${stat.color}30` }]}>
+                        <Feather name={stat.icon} size={18} color={stat.color} />
+                      </View>
+                      <Text style={s.statValue}>{stat.value}</Text>
+                      <Text style={s.statLabel}>{stat.label}</Text>
+                    </LinearGradient>
+                  </Animated.View>
+                );
+              })}
+            </View>
+
+            {/* Availability Toggle */}
+            <View style={[s.availabilityCard, shadows.sm]}>
+              <View style={s.availabilityLeft}>
+                <View style={[s.availabilityDot, { backgroundColor: isAvailable ? '#22C55E' : '#EF4444' }]} />
+                <View>
+                  <Text style={s.availabilityTitle}>
+                    {isAvailable ? 'You are Available' : 'You are Offline'}
+                  </Text>
+                  <Text style={s.availabilitySub}>
+                    {isAvailable ? 'Customers can see and book you' : 'You are hidden from customers'}
+                  </Text>
                 </View>
-              ))}
+              </View>
+              <Switch
+                value={isAvailable}
+                onValueChange={handleToggleAvailability}
+                disabled={togglingAvailability}
+                trackColor={{ false: '#E5E7EB', true: '#86EFAC' }}
+                thumbColor={isAvailable ? '#22C55E' : '#9CA3AF'}
+              />
             </View>
 
             {/* Quick Actions */}
@@ -156,7 +291,7 @@ export default function ProviderDashboardScreen() {
                 <Pressable
                   key={i}
                   style={[s.actionCard, shadows.sm]}
-                  onPress={() => action.route && router.push(action.route as any)}
+                  onPress={() => router.push(action.route as any)}
                 >
                   <View style={s.actionIcon}>
                     <Feather name={action.icon} size={20} color={colors.accent} />
@@ -227,7 +362,7 @@ export default function ProviderDashboardScreen() {
             <View style={[s.earningsCard, shadows.sm]}>
               <View style={s.earningsRow}>
                 <View style={s.earningsItem}>
-                  <Text style={s.earningsLabel}>This Week</Text>
+                  <Text style={s.earningsLabel}>This Week (Est.)</Text>
                   <Text style={s.earningsValue}>Rs. {completedCount > 0 ? (completedCount * 1500).toLocaleString() : '0'}</Text>
                 </View>
                 <View style={s.earningsDivider} />
@@ -287,15 +422,29 @@ const s = StyleSheet.create({
   /* Stats */
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.lg },
   statCard: {
-    width: '47.5%', backgroundColor: colors.surface, borderRadius: radii.card,
-    borderWidth: 1, borderColor: colors.border, padding: spacing.md, alignItems: 'center', gap: 6,
+    width: '47.5%', borderRadius: radii.card, overflow: 'hidden',
+  },
+  statGradient: {
+    padding: spacing.md, alignItems: 'center', gap: 6, minHeight: 130, justifyContent: 'center',
   },
   statIconWrap: {
     width: 38, height: 38, borderRadius: 12,
     alignItems: 'center', justifyContent: 'center', marginBottom: 2,
   },
-  statValue: { fontSize: typography.sizes.xxl, fontWeight: '800', color: colors.textPrimary },
-  statLabel: { fontSize: typography.sizes.xxs, fontWeight: '600', color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.5 },
+  statValue: { fontSize: typography.sizes.xxl, fontWeight: '800', color: '#FFFFFF' },
+  statLabel: { fontSize: typography.sizes.xxs, fontWeight: '600', color: 'rgba(255,255,255,0.65)', textTransform: 'uppercase', letterSpacing: 0.5 },
+
+  /* Availability Toggle */
+  availabilityCard: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: colors.surface, borderRadius: radii.card,
+    borderWidth: 1, borderColor: colors.border, padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  availabilityLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.ms, flex: 1 },
+  availabilityDot: { width: 12, height: 12, borderRadius: 6 },
+  availabilityTitle: { fontSize: typography.sizes.sm, fontWeight: '700', color: colors.textPrimary },
+  availabilitySub: { fontSize: typography.sizes.xxs, color: colors.textSecondary, fontWeight: '500', marginTop: 2 },
 
   /* Actions */
   actionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.lg },

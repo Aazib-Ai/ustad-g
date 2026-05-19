@@ -40,6 +40,7 @@ export async function getTopProviders(
     let query = supabase
       .from('providers')
       .select('*, service_categories(name, slug, icon)')
+      .not('user_id', 'is', null) // Only show registered providers
       .eq('status', 'available')
       .order('trust_score', { ascending: false })
       .order('rating', { ascending: false })
@@ -71,7 +72,7 @@ export async function getProviderById(providerId: string): Promise<ProviderDetai
     // Fetch provider
     const { data: provider, error: pErr } = await supabase
       .from('providers')
-      .select('*, service_categories(name, slug, icon)')
+      .select('*, service_categories(name, slug, icon), profiles:user_id(phone, full_name)')
       .eq('id', providerId)
       .single();
 
@@ -139,6 +140,7 @@ export async function searchProviders(
     let query = supabase
       .from('providers')
       .select('*, service_categories!inner(name, slug, icon)')
+      .not('user_id', 'is', null) // Only show registered providers
       .eq('status', 'available')
       .eq('service_categories.name', categoryName)
       .order('trust_score', { ascending: false })

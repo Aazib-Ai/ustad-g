@@ -89,7 +89,7 @@ export default function RequestSummaryScreen() {
         <View style={[styles.nlCard, shadows.md]}>
           <Text style={styles.nlLabel}>✨ Describe what you need</Text>
           <TextInputCard
-            placeholder='e.g. "Mujhe kal subah G-13 mein AC technician chahiye"'
+            placeholder='e.g. "Mujhe kal subah Gulberg mein AC technician chahiye"'
             value={description}
             onChangeText={setDescription}
             multiline
@@ -130,8 +130,8 @@ export default function RequestSummaryScreen() {
         {/* Location */}
         <SectionHeader title="Location" />
         <TextInputCard
-          placeholder="Enter area, e.g. G-13, Islamabad"
-          leftIcon="📍"
+          placeholder="Enter area, e.g. Gulberg, Lahore"
+          leftIconName="map-pin"
           value={location}
           onChangeText={setLocation}
         />

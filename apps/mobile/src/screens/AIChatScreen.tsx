@@ -17,7 +17,6 @@ import {
   Animated,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -39,6 +38,7 @@ import LockedHeader from '../components/ui/LockedHeader';
 import AgentTraceLog from '../components/features/AgentTraceLog';
 import type { TraceStep } from '../components/features/AgentTraceLog';
 import ChatProviderCard from '../components/features/ChatProviderCard';
+import LocationPickerModal from '../components/ui/LocationPickerModal';
 import styles from './AIChatScreen.styles';
 
 // ─── Types ─────────────────────────────────────────────────────────
@@ -60,6 +60,12 @@ const ALL_CATEGORIES = [
   'AC Technician', 'Plumber', 'Electrician', 'Cleaner',
   'Mechanic', 'Carpenter', 'Painter', 'Tutor',
 ];
+
+const CATEGORY_EMOJI: Record<string, string> = {
+  'AC Technician': '❄️', 'Plumber': '🔧', 'Electrician': '⚡',
+  'Cleaner': '🧹', 'Mechanic': '🔩', 'Carpenter': '🪵',
+  'Painter': '🎨', 'Tutor': '📚',
+};
 
 const QUICK_CHIPS: { label: string; icon: FeatherIcon; query: string }[] = [
   { label: 'AC Repair',    icon: 'wind',     query: 'AC Technician' },
@@ -290,26 +296,31 @@ export default function AIChatScreen() {
   const flatListRef = useRef<FlatList>(null);
   const insets = useSafeAreaInsets();
 
-  // ── Track keyboard visibility ──
+  // ── Track keyboard visibility + height ──
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   useEffect(() => {
     const showSub = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
-      () => {
+      (e) => {
         setKeyboardVisible(true);
+        setKeyboardHeight(e.endCoordinates.height);
         setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
       },
     );
     const hideSub = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
-      () => setKeyboardVisible(false),
+      () => {
+        setKeyboardVisible(false);
+        setKeyboardHeight(0);
+      },
     );
     return () => { showSub.remove(); hideSub.remove(); };
   }, []);
 
-  // When keyboard is open the nav bar is hidden behind it, so we only need
-  // a small safe-area pad. When closed, clear the floating nav pill + extra breathing room.
-  const NAV_CLEARANCE = keyboardVisible ? 8 : 63 + 14 + insets.bottom;
+  // Bottom padding: when keyboard closed, need space for floating tab bar
+  // tab bar height (64) + bottom margin (16) + safe area
+  const TAB_BAR_CLEARANCE = 64 + 16 + insets.bottom;
 
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState('');
@@ -325,6 +336,7 @@ export default function AIChatScreen() {
   const [recordingSecs, setRecordingSecs] = useState(0);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [showMapPicker, setShowMapPicker] = useState(false);
 
   const getHistory = useCallback(
     (): ConversationMessage[] =>
@@ -366,6 +378,12 @@ export default function AIChatScreen() {
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText || input).trim();
     if (!text || isSending) return;
+
+    // Intercept map picker action
+    if (text === '📍 Select from Map') {
+      setShowMapPicker(true);
+      return;
+    }
 
     const userMsg: ChatMessage = {
       id: Date.now().toString(), role: 'user', text, timestamp: new Date(),
@@ -430,8 +448,8 @@ export default function AIChatScreen() {
     // ── Step 3: Have category but no location → ask for it ──
     if (!location) {
       addAiMsg({
-        text: `Bohat acha! **${category}** ke liye best providers dhoondta hoon 📍\n\nAap kis area mein hain? Area ya city ka naam batayein:`,
-        suggestedActions: ['G-13, Islamabad', 'F-10, Islamabad', 'Bahria Town', 'DHA', 'Rawalpindi'],
+        text: `Bohat acha! **${category}** ke liye best providers dhoondta hoon 📍\n\nAap kis area mein hain? Map se select karein ya area ka naam likhein:`,
+        suggestedActions: ['📍 Select from Map'],
       });
       return;
     }
@@ -627,6 +645,9 @@ export default function AIChatScreen() {
                   <View style={styles.suggestRow}>
                     {item.suggestedActions.map((a, i) => (
                       <Pressable key={i} style={styles.chip} onPress={() => handleSend(a)}>
+                        {CATEGORY_EMOJI[a] && (
+                          <Text style={{ fontSize: 14 }}>{CATEGORY_EMOJI[a]}</Text>
+                        )}
                         <Text style={styles.chipText}>{a}</Text>
                       </Pressable>
                     ))}
@@ -687,17 +708,16 @@ export default function AIChatScreen() {
         </View>
       ) : (
       /* ═══ AUTHENTICATED CHAT ═════════════════════════════════ */
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior="padding"
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-      >
+      <View style={styles.flex}>
         <FlatList
           ref={flatListRef}
           data={messages}
           keyExtractor={(item) => item.id}
           renderItem={renderMessage}
-          contentContainerStyle={[styles.msgList, { paddingBottom: NAV_CLEARANCE + 16 }]}
+          contentContainerStyle={[
+            styles.msgList,
+            { paddingBottom: 16 },
+          ]}
           showsVerticalScrollIndicator={false}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
           keyboardShouldPersistTaps="handled"
@@ -730,30 +750,32 @@ export default function AIChatScreen() {
           }
         />
 
-        {/* ── Quick chips (hidden when keyboard open) ──── */}
-        {!keyboardVisible && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickChipsScroll}
-            style={{ backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider }}
-          >
-            {QUICK_CHIPS.map((c) => (
-              <Pressable
-                key={c.label}
-                style={styles.quickChip}
-                onPress={() => handleSend(c.query)}
-                disabled={isSending}
-              >
-                <Feather name={c.icon} size={13} color={colors.accent} />
-                <Text style={styles.quickChipText}>{c.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        )}
+        {/* ── Quick chips (always visible) ────────────────── */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickChipsScroll}
+          style={{ backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider }}
+          keyboardShouldPersistTaps="handled"
+        >
+          {QUICK_CHIPS.map((c) => (
+            <Pressable
+              key={c.label}
+              style={styles.quickChip}
+              onPress={() => handleSend(c.query)}
+              disabled={isSending}
+            >
+              <Feather name={c.icon} size={13} color={colors.accent} />
+              <Text style={styles.quickChipText}>{c.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
 
         {/* ── Input bar ──────────────────────────────────── */}
-        <View style={[styles.inputBarOuter, { paddingBottom: NAV_CLEARANCE }]}>
+        <View style={[
+          styles.inputBarOuter,
+          { paddingBottom: keyboardVisible ? 8 : TAB_BAR_CLEARANCE },
+        ]}>
           <View style={styles.inputRow}>
             <View style={[styles.inputWrapper, inputFocused && styles.inputWrapperFocused]}>
               <TextInput
@@ -799,8 +821,41 @@ export default function AIChatScreen() {
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </View>
       )}
+
+      {/* ── Map Picker Modal ── */}
+      <LocationPickerModal
+        visible={showMapPicker}
+        onClose={() => setShowMapPicker(false)}
+        onSave={({ area, city, latitude, longitude }) => {
+          setShowMapPicker(false);
+          // Set the location in conversation context
+          const locationName = [area, city].filter(Boolean).join(', ');
+          convCtx.current.location = locationName;
+
+          // Add user message showing selected location
+          const userMsg: ChatMessage = {
+            id: Date.now().toString(),
+            role: 'user',
+            text: `📍 ${locationName}`,
+            timestamp: new Date(),
+          };
+          setMessages((p) => [...p, userMsg]);
+
+          // Continue the conversation flow
+          const { category, location, time } = convCtx.current;
+          if (category && location && !time) {
+            addAiMsg({
+              text: `**${category}** — **${location}** mein dhoond raha hoon 👍\n\nKab chahiye aapko service?`,
+              suggestedActions: ['Abhi / ASAP', 'Aaj subah', 'Aaj shaam', 'Kal subah', 'Kal dopahar'],
+            });
+          } else if (category && location && time) {
+            // All fields filled — trigger the search
+            handleSend(`Find ${category} in ${location} for ${time}`);
+          }
+        }}
+      />
     </View>
   );
 }

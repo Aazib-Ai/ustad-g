@@ -70,13 +70,19 @@ export async function getUserBookings(
       .select(`
         *,
         providers (
+          id,
+          user_id,
           business_name,
           area,
           rating,
           trust_score,
           verified,
           profile_image_url,
-          service_categories (name, icon)
+          service_categories (name, icon),
+          profiles:user_id (
+            phone,
+            full_name
+          )
         )
       `)
       .eq('customer_id', userId)
@@ -111,13 +117,19 @@ export async function getBookingById(bookingId: string): Promise<BookingResult> 
       .select(`
         *,
         providers (
+          id,
+          user_id,
           business_name,
           area,
           rating,
           trust_score,
           verified,
           profile_image_url,
-          service_categories (name, icon)
+          service_categories (name, icon),
+          profiles:user_id (
+            phone,
+            full_name
+          )
         )
       `)
       .eq('id', bookingId)
@@ -211,7 +223,14 @@ export async function getProviderBookings(
       .from('bookings')
       .select(`
         *,
+        profiles:customer_id (
+          full_name,
+          phone,
+          avatar_url
+        ),
         providers (
+          id,
+          user_id,
           business_name,
           area,
           rating,

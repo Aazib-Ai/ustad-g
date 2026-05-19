@@ -127,12 +127,12 @@ Deno.serve(async (req: Request) => {
 
     // 8. Geocode location
     const t2 = Date.now();
-    const geo = await geocode(intent.area || 'Islamabad', intent.city);
+    const geo = await geocode(intent.area || 'Lahore', intent.city);
     const lat = userLocation?.lat || geo.latitude;
     const lng = userLocation?.lng || geo.longitude;
     traces.push({
       node: 'locationResolutionNode', step: 3, action: 'Geocode area',
-      input: intent.area || 'Islamabad',
+      input: intent.area || 'Lahore',
       output: `${lat.toFixed(4)}, ${lng.toFixed(4)} (${geo.source})`,
       reason: `Resolved via ${geo.source}`, status: 'success', duration_ms: Date.now() - t2,
     });
@@ -165,7 +165,7 @@ Deno.serve(async (req: Request) => {
         status: 'failed',
         error: `Filhaal ${intent.serviceType || 'service'} providers nahi mile ${intent.area || 'is area'} mein. Koi doosra area ya service try karein! 🔍`,
         suggestedActions: [
-          `Try ${intent.serviceType || 'service'} in F-10`,
+          `Try ${intent.serviceType || 'service'} in Gulberg`,
           'Try a different service',
           'See all services',
         ],
@@ -178,8 +178,8 @@ Deno.serve(async (req: Request) => {
     const distances = await calculateDistances(lat, lng,
       providers.map((p: Record<string, unknown>) => ({
         id: p.id as string,
-        lat: (p.latitude as number) || 33.68,
-        lng: (p.longitude as number) || 73.04,
+        lat: (p.latitude as number) || 31.52,
+        lng: (p.longitude as number) || 74.36,
       })),
     );
     const distMap = Object.fromEntries(distances.map(d => [d.id, d]));
@@ -312,9 +312,9 @@ function generateSmartClarification(intent: {
   // We already have service type — ask for what's missing
   if (intent.serviceType && missing.includes('location')) {
     if (lang === 'roman_urdu') {
-      return `${intent.serviceType} ke liye — aap kis area mein hain? Jaise G-13, F-10, Bahria Town 📍`;
+      return `${intent.serviceType} ke liye — aap kis area mein hain? Jaise Gulberg, Johar Town, DHA 📍`;
     }
-    return `Great, ${intent.serviceType}! Which area are you in? e.g. G-13, F-10, Bahria Town 📍`;
+    return `Great, ${intent.serviceType}! Which area are you in? e.g. Gulberg, Johar Town, DHA 📍`;
   }
 
   if (intent.serviceType && intent.area && missing.includes('time')) {
@@ -340,7 +340,7 @@ function generateSlotSuggestions(intent: {
   missingFields: string[];
 }): string[] {
   if (intent.serviceType && !intent.area) {
-    return ['G-13', 'F-10', 'Bahria Town', 'DHA'];
+    return ['Gulberg', 'Johar Town', 'Model Town', 'DHA'];
   }
   if (intent.serviceType && intent.area) {
     return ['Aaj subah', 'Aaj shaam', 'Kal subah', 'Kal dopahar'];

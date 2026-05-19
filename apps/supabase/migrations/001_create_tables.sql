@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS providers (
   user_id               UUID REFERENCES profiles(id) ON DELETE SET NULL,
   business_name         TEXT NOT NULL,
   category_id           UUID NOT NULL REFERENCES service_categories(id) ON DELETE RESTRICT,
-  city                  TEXT NOT NULL DEFAULT 'Islamabad',
+  city                  TEXT NOT NULL DEFAULT 'Lahore',
   area                  TEXT NOT NULL,
   address               TEXT,
   latitude              DOUBLE PRECISION,

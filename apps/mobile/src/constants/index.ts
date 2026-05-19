@@ -13,7 +13,7 @@ export const MAX_NAME_LENGTH = 100;
 export const MAX_LOCATION_LENGTH = 200;
 export const MIN_TOUCH_TARGET = 44;
 
-export const DEFAULT_CITY = 'Islamabad';
+export const DEFAULT_CITY = 'Lahore';
 
 export const SERVICE_CATEGORIES = [
   { slug: 'ac-technician', name: 'AC Technician', icon: 'snowflake' },

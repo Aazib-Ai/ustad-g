@@ -25,16 +25,22 @@ export interface AuthResult<T> {
 export async function signUp(
   email: string,
   password: string,
-  fullName?: string
+  fullName?: string,
+  role?: string,
+  phone?: string
 ): Promise<AuthResult<{ user: User | null; session: Session | null }>> {
   try {
-    console.log('[AUTH] signUp called with email:', email);
+    console.log('[AUTH] signUp called with email:', email, '| role:', role, '| phone:', phone);
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: fullName
-        ? { data: { full_name: fullName } }
-        : undefined,
+      options: {
+        data: {
+          ...(fullName ? { full_name: fullName } : {}),
+          ...(role ? { role } : {}),
+          ...(phone ? { phone } : {}),
+        }
+      },
     });
 
     console.log('[AUTH] signUp response — error:', error?.message ?? 'none');

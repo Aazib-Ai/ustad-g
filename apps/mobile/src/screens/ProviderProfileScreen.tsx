@@ -5,9 +5,10 @@
  * Includes role switch back to customer mode.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StatusBar,
@@ -17,6 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
 import LogoImage from '../components/ui/LogoImage';
 import LockedHeader from '../components/ui/LockedHeader';
@@ -45,7 +47,7 @@ const SETTINGS_ROWS: SettingsRow[] = [
   { iconName: 'user', label: 'Personal Information', route: '/personal-info' },
   { iconName: 'map-pin', label: 'Service Areas', route: '/saved-locations' },
   { iconName: 'globe', label: 'Language', value: 'English', route: '/language' },
-  { iconName: 'bell', label: 'Notifications', route: '/notifications' },
+  { iconName: 'bell', label: 'Notifications', route: '/notifications-list' },
   { iconName: 'lock', label: 'Privacy & Security', route: '/privacy-security' },
   { iconName: 'help-circle', label: 'Help & Support', route: '/support' },
   { iconName: 'log-out', label: 'Logout', route: null, danger: true },
@@ -55,20 +57,35 @@ export default function ProviderProfileScreen() {
   const router = useRouter();
   const { profile, user, signOut, updateProfile } = useAuthStore();
   const [providerData, setProviderData] = useState<any>(null);
+  const [services, setServices] = useState<any[]>([]);
 
   const rawName = profile?.full_name || user?.email?.split('@')[0] || 'Provider';
   const firstName = rawName.split(' ')[0];
 
-  useEffect(() => {
-    if (user?.id) {
-      supabase
+  const loadProviderProfile = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const { data: prov, error } = await supabase
         .from('providers')
         .select('*, service_categories(name, icon)')
         .eq('user_id', user.id)
-        .single()
-        .then(({ data }) => { if (data) setProviderData(data); });
+        .single();
+
+      if (prov) {
+        setProviderData(prov);
+        // Load skills
+        const { data: svcs } = await supabase
+          .from('provider_services')
+          .select('*')
+          .eq('provider_id', prov.id);
+        if (svcs) setServices(svcs);
+      }
+    } catch (e) {
+      console.warn('[ProviderProfile] Load error:', e);
     }
   }, [user?.id]);
+
+  useFocusEffect(useCallback(() => { loadProviderProfile(); }, [loadProviderProfile]));
 
   const handleRowPress = async (row: SettingsRow) => {
     if (row.danger) {
@@ -122,9 +139,13 @@ export default function ProviderProfileScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Provider Card */}
-        <Pressable style={[s.userCard, shadows.md]}>
+        <Pressable style={[s.userCard, shadows.md]} onPress={() => router.push('/personal-info' as any)}>
           <View style={s.avatar}>
-            <Text style={s.avatarText}>{rawName.charAt(0).toUpperCase()}</Text>
+            {profile?.avatar_url ? (
+              <Image source={{ uri: profile.avatar_url }} style={s.avatarImage} />
+            ) : (
+              <Text style={s.avatarText}>{rawName.charAt(0).toUpperCase()}</Text>
+            )}
           </View>
           <View style={s.userInfo}>
             <Text style={s.userName}>{rawName}</Text>
@@ -146,7 +167,7 @@ export default function ProviderProfileScreen() {
             )}
           </View>
           <View style={s.editBtn}>
-            <Feather name="edit-2" size={14} color={colors.textSecondary} />
+            <Feather name="eye" size={14} color={colors.textSecondary} />
           </View>
         </Pressable>
 
@@ -170,20 +191,56 @@ export default function ProviderProfileScreen() {
 
         {/* Service Info */}
         {providerData?.service_categories && (
-          <View style={[s.serviceCard, shadows.sm]}>
-            <View style={s.serviceIcon}>
-              <Feather name="tool" size={18} color={colors.accent} />
-            </View>
-            <View style={s.serviceInfo}>
-              <Text style={s.serviceLabel}>PRIMARY SERVICE</Text>
-              <Text style={s.serviceName}>{providerData.service_categories.name}</Text>
-            </View>
-            {providerData.verified && (
-              <View style={s.verifiedBadge}>
-                <Feather name="check-circle" size={12} color={colors.success} />
-                <Text style={s.verifiedText}>Verified</Text>
+          <View style={[s.serviceCardExtended, shadows.sm]}>
+            <View style={s.serviceHeaderRow}>
+              <View style={s.serviceIcon}>
+                <Feather name="tool" size={18} color={colors.accentDeep} />
               </View>
-            )}
+              <View style={s.serviceInfo}>
+                <Text style={s.serviceLabel}>PRIMARY SERVICE</Text>
+                <Text style={s.serviceName}>{providerData.service_categories.name}</Text>
+              </View>
+              {providerData.verified && (
+                <View style={s.verifiedBadge}>
+                  <Feather name="check-circle" size={12} color={colors.success} />
+                  <Text style={s.verifiedText}>Verified</Text>
+                </View>
+              )}
+            </View>
+
+            {/* Location & Contact Info */}
+            <View style={s.dividerLine} />
+            <View style={s.infoDetailSection}>
+              <View style={s.infoRowItem}>
+                <Feather name="phone" size={13} color={colors.accentDeep} style={{ marginRight: 6 }} />
+                <Text style={s.infoRowText}>
+                  Contact: <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{profile?.phone || 'Not provided'}</Text>
+                </Text>
+              </View>
+              <View style={s.infoRowItem}>
+                <Feather name="map-pin" size={13} color={colors.accentDeep} style={{ marginRight: 6 }} />
+                <Text style={s.infoRowText}>
+                  Service Area: <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{`${providerData.area || profile?.area || 'Lahore'}`}</Text>
+                </Text>
+              </View>
+            </View>
+
+            {/* Skills & Sub-services Grid */}
+            <View style={s.dividerLine} />
+            <View style={s.skillsSection}>
+              <Text style={s.skillsSectionTitle}>My Sub-Services / Skills:</Text>
+              {services.length > 0 ? (
+                <View style={s.skillsGrid}>
+                  {services.map((svc, i) => (
+                    <View key={i} style={s.skillChip}>
+                      <Text style={s.skillChipText}>{svc.service_name}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={s.noSkillsText}>No sub-services listed yet.</Text>
+              )}
+            </View>
           </View>
         )}
 
@@ -254,7 +311,8 @@ const s = StyleSheet.create({
 
   /* User card */
   userCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, marginHorizontal: spacing.md, marginBottom: spacing.md },
-  avatar: { width: 68, height: 68, borderRadius: 34, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0, shadowColor: '#F5A900', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 5 },
+  avatar: { width: 68, height: 68, borderRadius: 34, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0, shadowColor: '#F5A900', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 5, overflow: 'hidden' },
+  avatarImage: { width: 68, height: 68, borderRadius: 34 },
   avatarText: { fontSize: 26, fontWeight: '800', color: colors.primary },
   userInfo: { flex: 1 },
   userName: { fontSize: typography.sizes.lg, fontWeight: '800', color: colors.textPrimary, marginBottom: 4, letterSpacing: -0.3 },
@@ -272,6 +330,18 @@ const s = StyleSheet.create({
 
   /* Service */
   serviceCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.ms, backgroundColor: colors.accentLight, borderRadius: radii.card, borderWidth: 1.5, borderColor: colors.accentSoft, padding: spacing.md, marginHorizontal: spacing.md, marginBottom: spacing.md },
+  serviceCardExtended: { flexDirection: 'column', gap: 12, backgroundColor: colors.accentLight, borderRadius: radii.card, borderWidth: 1.5, borderColor: colors.accentSoft, padding: spacing.md, marginHorizontal: spacing.md, marginBottom: spacing.md },
+  serviceHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.ms },
+  dividerLine: { height: 1, backgroundColor: colors.accentSoft, opacity: 0.5, marginVertical: 4 },
+  infoDetailSection: { flexDirection: 'column', gap: 8, paddingHorizontal: 4 },
+  infoRowItem: { flexDirection: 'row', alignItems: 'center' },
+  infoRowText: { fontSize: typography.sizes.sm, color: colors.textSecondary, fontWeight: '500' },
+  skillsSection: { paddingHorizontal: 4 },
+  skillsSectionTitle: { fontSize: typography.sizes.xs, fontWeight: '700', color: colors.accentDeep, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 8 },
+  skillsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  skillChip: { backgroundColor: 'rgba(0, 0, 0, 0.05)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.chip, borderWidth: 1, borderColor: 'rgba(0, 0, 0, 0.03)' },
+  skillChipText: { fontSize: 11, fontWeight: '700', color: colors.textPrimary },
+  noSkillsText: { fontSize: typography.sizes.xs, color: colors.textTertiary, fontStyle: 'italic' },
   serviceIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: 'rgba(255, 194, 26, 0.25)', alignItems: 'center', justifyContent: 'center' },
   serviceInfo: { flex: 1 },
   serviceLabel: { fontSize: typography.sizes.xxs, fontWeight: '700', color: colors.accentDeep, letterSpacing: 0.6, marginBottom: 2 },

@@ -3,7 +3,8 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View, Linking, Pressable } from 'react-native';
+import { Feather } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { AppScreen, AppHeader, PrimaryButton, SecondaryButton } from '../components/ui';
 import { TrustScoreBadge } from '../components/features';
@@ -97,6 +98,43 @@ export default function BookingDetailScreen() {
               </View>
               <TrustScoreBadge score={prov.trust_score} size="sm" />
             </View>
+
+            {/* Contact Action Row */}
+            <View style={styles.contactActionRow}>
+              <Pressable
+                style={[styles.contactBtn, styles.callBtn]}
+                onPress={() => {
+                  const phone = (prov as any).profiles?.phone;
+                  if (phone) {
+                    Linking.openURL(`tel:${phone}`);
+                  } else {
+                    Alert.alert('Not Available', 'Helpline support at 03180769805');
+                  }
+                }}
+              >
+                <Feather name="phone" size={14} color={colors.primary} />
+                <Text style={styles.contactBtnText}>Call Provider</Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.contactBtn, styles.chatBtn]}
+                onPress={() => {
+                  router.push({
+                    pathname: '/chat-detail',
+                    params: {
+                      bookingId: booking.id,
+                      senderId: booking.customer_id,
+                      receiverId: (prov as any).user_id,
+                      receiverName: prov.business_name,
+                      receiverPhone: (prov as any).profiles?.phone || '',
+                    },
+                  });
+                }}
+              >
+                <Feather name="message-square" size={14} color={colors.primary} />
+                <Text style={styles.contactBtnText}>Chat Live</Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -147,4 +185,32 @@ const styles = StyleSheet.create({
   infoValue: { fontSize: typography.sizes.sm, fontWeight: typography.weights.bold, color: colors.textPrimary },
   actionBtn: { marginBottom: spacing.sm },
   cancelBtn: {},
+  contactActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: spacing.md,
+  },
+  contactBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: radii.lg,
+  },
+  callBtn: {
+    backgroundColor: colors.accentLight,
+  },
+  chatBtn: {
+    backgroundColor: colors.accent,
+  },
+  contactBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
+  },
 });

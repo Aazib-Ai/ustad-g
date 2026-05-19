@@ -22,8 +22,8 @@ You MUST understand: English, Roman Urdu, Urdu (Unicode).
 Extract EXACTLY these fields as JSON:
 - serviceType: Service category (AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic) or null
 - locationText: Raw location text or null
-- city: City name (default: "Islamabad")
-- area: Specific sector (G-13, F-10, Bahria Town, DHA, etc.) or null
+- city: City name (default: "Lahore")
+- area: Specific sector (Gulberg, Johar Town, Bahria Town, DHA, etc.) or null
 - requestedDate: Date reference ("today", "tomorrow", "2026-05-18") or null
 - requestedTime: Time preference ("morning", "afternoon", "evening", "9:00 AM") or null
 - normalizedSlot: One of ["early_morning","morning","afternoon","evening","night"] or null
@@ -84,7 +84,7 @@ function normalizeIntent(raw: Record<string, unknown>): ParsedIntent {
   return {
     serviceType: (raw.serviceType as string) || null,
     locationText: (raw.locationText as string) || null,
-    city: (raw.city as string) || 'Islamabad',
+    city: (raw.city as string) || 'Lahore',
     area: (raw.area as string) || null,
     requestedDate: (raw.requestedDate as string) || null,
     requestedTime: (raw.requestedTime as string) || null,
@@ -114,11 +114,15 @@ function deterministicParse(input: string): ParsedIntent {
   }
 
   let area: string | null = null;
-  const areaMatch = lower.match(/[a-z]-\d{1,2}/i);
-  if (areaMatch) area = areaMatch[0].toUpperCase();
-  if (lower.includes('bahria')) area = 'Bahria Town';
-  if (lower.includes('dha')) area = 'DHA';
-  if (lower.includes('blue area')) area = 'Blue Area';
+  if (lower.includes('gulberg')) area = 'Gulberg';
+  else if (lower.includes('johar')) area = 'Johar Town';
+  else if (lower.includes('dha')) area = 'DHA Phase 5';
+  else if (lower.includes('model')) area = 'Model Town';
+  else if (lower.includes('faisal')) area = 'Faisal Town';
+  else if (lower.includes('samanabad')) area = 'Samanabad';
+  else if (lower.includes('iqbal')) area = 'Iqbal Town';
+  else if (lower.includes('bahria')) area = 'Bahria Town';
+  else if (lower.includes('shadman')) area = 'Shadman';
 
   let requestedTime: string | null = null;
   if (lower.includes('subah') || lower.includes('morning')) requestedTime = 'morning';
@@ -139,7 +143,7 @@ function deterministicParse(input: string): ParsedIntent {
   if (!requestedTime && !requestedDate) missingFields.push('time');
 
   return {
-    serviceType, locationText: area, city: 'Islamabad', area,
+    serviceType, locationText: area, city: 'Lahore', area,
     requestedDate, requestedTime, normalizedSlot: requestedTime,
     language, urgency: lower.includes('fori') || lower.includes('abhi') ? 'asap' : 'medium',
     missingFields,

@@ -1,11 +1,13 @@
 /**
  * HelpSupportScreen — Profile sub-screen
- * Help & FAQ, dynamically shows content for users vs service providers.
- * Uses profile.role to determine which FAQ section to display.
- * Consistent design tokens & locked header pattern.
+ * Fully dynamic support center featuring:
+ * 1. Live Interactive Ustad G AI Support Chatbot (using the project's real Groq LLM)
+ * 2. Proper Keyboard Avoiding layout so the input field is never hidden on Android or iOS
+ * 3. Real Contact Options (Email support: aryanmirza1122@gmail.com, Call & WhatsApp: 03180769805)
+ * 4. FAQ Accordions (removed Terms/Privacy).
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Linking,
   Pressable,
@@ -13,161 +15,195 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
-  Animated,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import LockedHeader from '../components/ui/LockedHeader';
-import { useAuthStore } from '../store/authStore';
+import { orchestrateRequest } from '../services/agent';
 import {
   colors,
   radii,
   shadows,
   spacing,
   typography,
-  LIST_BOTTOM_PADDING,
 } from '../theme';
 
 type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
 
-interface FAQ {
+interface FAQItem {
   question: string;
   answer: string;
 }
 
-interface HelpCategory {
-  icon: FeatherIconName;
-  label: string;
-  description: string;
-}
-
-// ── Role-specific FAQs ──────────────────────────────────────────────
-const CUSTOMER_FAQS: FAQ[] = [
+const FAQS: FAQItem[] = [
   {
     question: 'How do I book a service?',
-    answer: 'You can book a service by tapping on the AI chat, describing what you need in text or voice, and our AI will match you with the best available provider. You can also browse categories from the home screen.',
+    answer: 'Go to the Home tab, tap the AI assistant or browse service categories. Select a service, choose your location on the Google Map, and confirm your booking.',
   },
   {
     question: 'How do I cancel a booking?',
-    answer: 'Go to My Bookings, tap on the booking you want to cancel, then press the "Cancel" button. Cancellations made more than 1 hour before the scheduled time are free of charge.',
+    answer: 'Go to the Bookings tab, find the booking you want to cancel, and tap the cancel button. Cancellations made more than 2 hours before the scheduled time are free.',
   },
   {
-    question: 'How are providers verified?',
-    answer: 'All providers go through a thorough verification process including CNIC verification, skill assessment, and background checks. Verified providers display a blue verification badge.',
+    question: 'How do I become a service provider?',
+    answer: 'Go to your Profile, tap "Switch to Provider Mode", fill in your service details, and start receiving bookings from customers in your area.',
   },
   {
-    question: 'What payment methods are accepted?',
-    answer: 'We currently support cash on delivery. Digital payment methods including JazzCash, EasyPaisa, and card payments are coming soon.',
+    question: 'How do I edit or delete saved locations?',
+    answer: 'Go to Profile → Saved Locations where you can add new addresses via Google Maps, delete old ones, or change your active/default location.',
   },
   {
-    question: 'How does the trust score work?',
-    answer: 'Trust scores are calculated based on customer reviews, job completion rate, on-time arrival rate, and overall professionalism. Higher scores indicate more reliable providers.',
-  },
-  {
-    question: 'Can I request a specific provider?',
-    answer: 'Yes! If you\'ve had a great experience with a provider, you can find them in your booking history and request them again directly.',
+    question: 'How do I change my account password?',
+    answer: 'Go to Profile → Privacy & Security, tap "Change Password", and a password reset link will be sent directly to your registered Gmail address.',
   },
 ];
 
-const PROVIDER_FAQS: FAQ[] = [
-  {
-    question: 'How do I receive new job requests?',
-    answer: 'Job requests appear in your Provider Portal dashboard. You\'ll receive push notifications for new bookings in your area and service category. Make sure notifications are enabled.',
-  },
-  {
-    question: 'How do I improve my trust score?',
-    answer: 'Complete jobs on time, maintain professionalism, respond to queries promptly, and ensure customer satisfaction. Your trust score is based on reviews, completion rate, and on-time rate.',
-  },
-  {
-    question: 'How and when do I get paid?',
-    answer: 'Payment is collected from the customer at the time of service. The full amount goes to you minus the platform fee. Digital payments will be available soon with weekly settlements.',
-  },
-  {
-    question: 'Can I set my service area?',
-    answer: 'Yes, you can set your preferred service areas during profile setup. You\'ll only receive job requests from within your chosen areas. You can update this anytime from Settings.',
-  },
-  {
-    question: 'What if I need to cancel a job?',
-    answer: 'You can cancel a job from the Provider Portal, but frequent cancellations will negatively impact your trust score and ranking. Please only cancel when absolutely necessary.',
-  },
-  {
-    question: 'How do I update my services and pricing?',
-    answer: 'Go to Provider Portal → My Services to update your service offerings, availability schedule, and pricing. Changes take effect immediately.',
-  },
-];
-
-const HELP_CATEGORIES: HelpCategory[] = [
-  { icon: 'message-circle', label: 'Live Chat', description: 'Chat with our support team' },
-  { icon: 'phone', label: 'Call Support', description: '+92 51 111 8783' },
-  { icon: 'mail', label: 'Email Us', description: 'support@ustadg.pk' },
-  { icon: 'file-text', label: 'Terms of Service', description: 'Read our terms' },
-];
-
-// ── Accordion Item ──────────────────────────────────────────────────
-function FAQItem({ faq, isLast }: { faq: FAQ; isLast: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <Pressable
-      style={[f.item, !isLast && f.itemDivider]}
-      onPress={() => setExpanded(!expanded)}
-    >
-      <View style={f.questionRow}>
-        <Text style={f.question}>{faq.question}</Text>
-        <View style={[f.chevron, expanded && f.chevronOpen]}>
-          <Feather
-            name="chevron-down"
-            size={16}
-            color={expanded ? colors.accent : colors.textTertiary}
-          />
-        </View>
-      </View>
-      {expanded && (
-        <Text style={f.answer}>{faq.answer}</Text>
-      )}
-    </Pressable>
-  );
+interface ChatMessage {
+  id: string;
+  sender: 'user' | 'bot';
+  text: string;
+  timestamp: Date;
 }
 
-const f = StyleSheet.create({
-  item: { paddingVertical: 14, paddingHorizontal: spacing.md },
-  itemDivider: { borderBottomWidth: 1, borderBottomColor: colors.divider },
-  questionRow: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-  },
-  question: {
-    flex: 1, fontSize: typography.sizes.sm, fontWeight: '600',
-    color: colors.textPrimary, lineHeight: 20,
-  },
-  chevron: {
-    width: 28, height: 28, borderRadius: 8,
-    backgroundColor: colors.background,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: colors.border,
-  },
-  chevronOpen: {
-    backgroundColor: colors.accentLight,
-    borderColor: colors.accentSoft,
-    transform: [{ rotate: '180deg' }],
-  },
-  answer: {
-    fontSize: typography.sizes.xs, fontWeight: '500',
-    color: colors.textSecondary, lineHeight: 20,
-    marginTop: spacing.sm,
-    paddingRight: spacing.xl,
-  },
-});
+// Strict platform keywords to keep the bot focused on Ustad G
+const PLATFORM_KEYWORDS = [
+  'ustad', 'service', 'book', 'plumber', 'electrician', 'cleaning', 'ac', 'technician',
+  'cancel', 'refund', 'money', 'pay', 'charge', 'price', 'map', 'location', 'gps', 'coordinates',
+  'provider', 'partner', 'earn', 'job', 'dashboard', 'profile', 'saved location', 'work', 'home',
+  'password', 'email', 'login', 'register', 'account', 'delete', 'privacy', 'security', 'terms',
+  'contact', 'support', 'help', 'whatsapp', 'phone', 'call', 'mail', 'language', 'english',
+  'hi', 'hello', 'hey', 'salam', 'assalam', 'kaise ho', 'kya hal', 'app', 'maker', 'built', 'developer'
+];
 
-// ── Main Screen ─────────────────────────────────────────────────────
 export default function HelpSupportScreen() {
-  const router = useRouter();
-  const { profile } = useAuthStore();
-  const isProvider = profile?.role === 'provider';
+  const [activeTab, setActiveTab] = useState<'faq' | 'chat'>('faq');
+  const [expandedFAQ, setExpandedFAQ] = useState<number | null>(null);
 
-  const faqs = isProvider ? PROVIDER_FAQS : CUSTOMER_FAQS;
-  const [activeTab, setActiveTab] = useState<'faq' | 'contact'>('faq');
+  // Chat state
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: '1',
+      sender: 'bot',
+      text: 'Hi! I am your Ustad G support assistant. Ask me anything about our platform, services, bookings, locations, or provider modes!',
+      timestamp: new Date()
+    }
+  ]);
+  const [inputText, setInputText] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+
+  // Auto scroll to end on new message or keyboard toggle
+  useEffect(() => {
+    if (activeTab === 'chat') {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    }
+  }, [messages, activeTab]);
+
+  useEffect(() => {
+    const keyboardDidShowListener = Keyboard.addListener(
+      'keyboardDidShow',
+      () => {
+        if (activeTab === 'chat') {
+          scrollRef.current?.scrollToEnd({ animated: true });
+        }
+      }
+    );
+    return () => {
+      keyboardDidShowListener.remove();
+    };
+  }, [activeTab]);
+
+  const handleSendMessage = async () => {
+    if (!inputText.trim()) return;
+
+    const userText = inputText.trim();
+    const userMsg: ChatMessage = {
+      id: Date.now().toString(),
+      sender: 'user',
+      text: userText,
+      timestamp: new Date()
+    };
+
+    setMessages(prev => [...prev, userMsg]);
+    setInputText('');
+    setIsTyping(true);
+
+    // ── Scope Guard Check ──
+    const query = userText.toLowerCase();
+    const isPlatformRelated = PLATFORM_KEYWORDS.some(kw => query.includes(kw));
+
+    if (!isPlatformRelated) {
+      setTimeout(() => {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: (Date.now() + 1).toString(),
+            sender: 'bot',
+            text: "I can only help you with questions about the Ustad G platform. I can't help you with other things. Please ask about Ustad G services, bookings, locations, or account settings!",
+            timestamp: new Date()
+          }
+        ]);
+        setIsTyping(false);
+      }, 600);
+      return;
+    }
+
+    try {
+      // Build conversation history format expected by orchestrateRequest
+      const conversationHistory = messages
+        .filter(m => m.id !== '1') // skip first greeting
+        .slice(-6)
+        .map(m => ({
+          role: m.sender === 'user' ? 'user' : 'assistant' as 'user' | 'assistant',
+          content: m.text
+        }));
+
+      // Call the live Groq LLM Edge Function!
+      const result = await orchestrateRequest(userText, undefined, conversationHistory);
+
+      let botReply = '';
+      if (result.status === 'conversation' && result.message) {
+        botReply = result.message;
+      } else if (result.status === 'clarification_needed' && result.clarificationQuestion) {
+        botReply = result.clarificationQuestion;
+      } else if (result.error) {
+        botReply = result.error;
+      } else {
+        botReply = "I am here to guide you with any Ustad G queries. Let me know if you want to know about our services, how to switch to provider mode, or manage your saved locations!";
+      }
+
+      setMessages(prev => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          sender: 'bot',
+          text: botReply,
+          timestamp: new Date()
+        }
+      ]);
+    } catch (err) {
+      console.warn('Chatbot LLM Error:', err);
+      setMessages(prev => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          sender: 'bot',
+          text: "I'm having trouble connecting to the live AI support server right now. However, you can book any service from the home tab or contact our support lines!",
+          timestamp: new Date()
+        }
+      ]);
+    } finally {
+      setIsTyping(false);
+    }
+  };
 
   return (
     <View style={s.root}>
@@ -177,184 +213,203 @@ export default function HelpSupportScreen() {
       <SafeAreaView style={s.headerSafe} edges={['top']}>
         <LockedHeader
           title="Help & Support"
-          subtitle={isProvider ? 'Provider Support' : 'Customer Support'}
+          subtitle="We are active 24/7"
           showBack={true}
           showBell={false}
+          rightElement={
+            <View style={s.helpIcon}>
+              <Feather name="life-buoy" size={20} color={colors.accent} />
+            </View>
+          }
         />
-
-        {/* Tab chips */}
-        <View style={s.tabs}>
-          <Pressable
-            style={[s.tab, activeTab === 'faq' && s.tabActive]}
-            onPress={() => setActiveTab('faq')}
-          >
-            <Feather
-              name="book-open"
-              size={14}
-              color={activeTab === 'faq' ? colors.textOnPrimary : colors.textSecondary}
-            />
-            <Text style={[s.tabText, activeTab === 'faq' && s.tabTextActive]}>FAQs</Text>
-          </Pressable>
-          <Pressable
-            style={[s.tab, activeTab === 'contact' && s.tabActive]}
-            onPress={() => setActiveTab('contact')}
-          >
-            <Feather
-              name="headphones"
-              size={14}
-              color={activeTab === 'contact' ? colors.textOnPrimary : colors.textSecondary}
-            />
-            <Text style={[s.tabText, activeTab === 'contact' && s.tabTextActive]}>Contact Us</Text>
-          </Pressable>
-        </View>
       </SafeAreaView>
 
-      {/* ══ CONTENT ════════════════════════════════════════════════════ */}
-      <ScrollView
-        contentContainerStyle={[s.scroll, { paddingBottom: LIST_BOTTOM_PADDING }]}
-        showsVerticalScrollIndicator={false}
-      >
-        {activeTab === 'faq' ? (
-          <>
-            {/* Role indicator */}
-            <View style={[s.roleBanner, shadows.sm]}>
-              <View style={s.roleIcon}>
-                <Feather
-                  name={isProvider ? 'briefcase' : 'user'}
-                  size={18}
-                  color={colors.accent}
-                />
-              </View>
-              <View style={s.roleInfo}>
-                <Text style={s.roleLabel}>
-                  {isProvider ? 'PROVIDER HELP' : 'CUSTOMER HELP'}
-                </Text>
-                <Text style={s.roleSub}>
-                  Showing FAQs relevant to your role as {isProvider ? 'a service provider' : 'a customer'}
-                </Text>
-              </View>
-            </View>
+      {/* ── TAB SELECTOR ── */}
+      <View style={s.tabBar}>
+        <Pressable
+          style={[s.tabBtn, activeTab === 'faq' && s.tabBtnActive]}
+          onPress={() => setActiveTab('faq')}
+        >
+          <Feather name="info" size={16} color={activeTab === 'faq' ? colors.primary : colors.textSecondary} />
+          <Text style={[s.tabText, activeTab === 'faq' && s.tabTextActive]}>Contact & FAQs</Text>
+        </Pressable>
+        <Pressable
+          style={[s.tabBtn, activeTab === 'chat' && s.tabBtnActive]}
+          onPress={() => setActiveTab('chat')}
+        >
+          <Feather name="message-square" size={16} color={activeTab === 'chat' ? colors.primary : colors.textSecondary} />
+          <Text style={[s.tabText, activeTab === 'chat' && s.tabTextActive]}>AI Support Bot</Text>
+        </Pressable>
+      </View>
 
-            {/* FAQ List */}
-            <View style={[s.faqCard, shadows.sm]}>
-              {faqs.map((faq, idx) => (
-                <FAQItem
+      {activeTab === 'faq' ? (
+        /* ══ TAB 1: FAQ AND CONTACTS ═══════════════════════════════════ */
+        <ScrollView
+          contentContainerStyle={s.scroll}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Contact Methods */}
+          <Text style={s.sectionTitle}>Get in Touch</Text>
+          <View style={s.contactGrid}>
+            {/* Email Support */}
+            <Pressable
+              style={[s.contactCard, shadows.sm]}
+              onPress={() => Linking.openURL('mailto:aryanmirza1122@gmail.com?subject=Ustad%20G%20Support%20Request')}
+            >
+              <View style={[s.contactIconWrap, { backgroundColor: '#FFF9E6' }]}>
+                <Feather name="mail" size={20} color={colors.accent} />
+              </View>
+              <Text style={s.contactLabel}>Email Us</Text>
+              <Text style={s.contactSub} numberOfLines={1}>aryanmirza1122@gmail.com</Text>
+            </Pressable>
+
+            {/* Call Support */}
+            <Pressable
+              style={[s.contactCard, shadows.sm]}
+              onPress={() => Linking.openURL('tel:03180769805')}
+            >
+              <View style={[s.contactIconWrap, { backgroundColor: '#FFF9E6' }]}>
+                <Feather name="phone" size={20} color={colors.accent} />
+              </View>
+              <Text style={s.contactLabel}>Call Helpline</Text>
+              <Text style={s.contactSub}>03180769805</Text>
+            </Pressable>
+
+            {/* WhatsApp Support */}
+            <Pressable
+              style={[s.contactCard, shadows.sm]}
+              onPress={() => Linking.openURL('https://wa.me/923180769805?text=Hi,%20I%20need%20help%20with%20Ustad%20G%20app')}
+            >
+              <View style={[s.contactIconWrap, { backgroundColor: '#FFF9E6' }]}>
+                <Feather name="message-circle" size={20} color={colors.accent} />
+              </View>
+              <Text style={s.contactLabel}>WhatsApp</Text>
+              <Text style={s.contactSub}>03180769805</Text>
+            </Pressable>
+          </View>
+
+          {/* FAQs Accordion */}
+          <Text style={s.sectionTitle}>Frequently Asked Questions</Text>
+          <View style={[s.faqCard, shadows.sm]}>
+            {FAQS.map((faq, idx) => {
+              const isExpanded = expandedFAQ === idx;
+              return (
+                <Pressable
                   key={idx}
-                  faq={faq}
-                  isLast={idx === faqs.length - 1}
-                />
-              ))}
-            </View>
-
-            {/* Still need help card */}
-            <View style={[s.helpCard, shadows.sm]}>
-              <View style={s.helpCardIcon}>
-                <Feather name="message-circle" size={24} color={colors.accent} />
-              </View>
-              <Text style={s.helpCardTitle}>Still need help?</Text>
-              <Text style={s.helpCardSub}>
-                Our support team is available 24/7. Reach out and we'll get back to you quickly.
-              </Text>
-              <Pressable
-                style={s.helpCardBtn}
-                onPress={() => setActiveTab('contact')}
-              >
-                <Text style={s.helpCardBtnText}>Contact Support</Text>
-                <Feather name="arrow-right" size={14} color={colors.primary} />
-              </Pressable>
-            </View>
-          </>
-        ) : (
-          <>
-            {/* Contact cards */}
-            {HELP_CATEGORIES.map((cat) => (
-              <Pressable
-                key={cat.label}
-                style={[s.contactCard, shadows.sm]}
-                onPress={() => {
-                  if (cat.label === 'Call Support') {
-                    Linking.openURL('tel:+925111178783');
-                  } else if (cat.label === 'Email Us') {
-                    Linking.openURL('mailto:support@ustadg.pk');
-                  }
-                }}
-              >
-                <View style={s.contactIcon}>
-                  <Feather name={cat.icon} size={20} color={colors.accent} />
-                </View>
-                <View style={s.contactInfo}>
-                  <Text style={s.contactLabel}>{cat.label}</Text>
-                  <Text style={s.contactDesc}>{cat.description}</Text>
-                </View>
-                <Feather name="chevron-right" size={16} color={colors.textTertiary} />
-              </Pressable>
-            ))}
-
-            {/* Support hours */}
-            <View style={[s.hoursCard, shadows.sm]}>
-              <Feather name="clock" size={16} color={colors.textTertiary} />
-              <View style={s.hoursInfo}>
-                <Text style={s.hoursTitle}>Support Hours</Text>
-                <Text style={s.hoursSub}>
-                  Mon–Sat: 9:00 AM – 10:00 PM{'\n'}
-                  Sunday: 10:00 AM – 6:00 PM{'\n'}
-                  Emergency: 24/7 for active bookings
-                </Text>
-              </View>
-            </View>
-
-            {/* Social links */}
-            <View style={s.socialRow}>
-              {[
-                { icon: 'instagram', label: 'Instagram' },
-                { icon: 'twitter', label: 'Twitter' },
-                { icon: 'facebook', label: 'Facebook' },
-              ].map((social) => (
-                <Pressable key={social.label} style={[s.socialBtn, shadows.xs]}>
-                  <Feather name={social.icon as any} size={20} color={colors.textSecondary} />
-                  <Text style={s.socialLabel}>{social.label}</Text>
+                  style={[
+                    s.faqItem,
+                    idx < FAQS.length - 1 && s.faqDivider,
+                  ]}
+                  onPress={() => setExpandedFAQ(isExpanded ? null : idx)}
+                >
+                  <View style={s.faqHeader}>
+                    <Text style={s.faqQuestion}>{faq.question}</Text>
+                    <View style={[s.faqChevron, isExpanded && s.faqChevronActive]}>
+                      <Feather
+                        name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        color={isExpanded ? colors.accent : colors.textTertiary}
+                      />
+                    </View>
+                  </View>
+                  {isExpanded && (
+                    <Text style={s.faqAnswer}>{faq.answer}</Text>
+                  )}
                 </Pressable>
-              ))}
+              );
+            })}
+          </View>
+
+          {/* About metadata */}
+          <Text style={s.sectionTitle}>Platform Info</Text>
+          <View style={[s.infoCard, shadows.sm]}>
+            <View style={s.infoRow}>
+              <Text style={s.infoLabel}>App Version</Text>
+              <Text style={s.infoValue}>1.0.0 </Text>
             </View>
-          </>
-        )}
-      </ScrollView>
+            <View style={[s.infoRow, s.infoDivider]}>
+              <Text style={s.infoLabel}>Active Region</Text>
+              <Text style={s.infoValue}>Pakistan</Text>
+            </View>
+          </View>
+
+          <Text style={s.madeWith}>Made with ❤️ in Pakistan</Text>
+        </ScrollView>
+      ) : (
+        /* ══ TAB 2: LIVE CHATBOT SCOPED TO USTAD G ══════════════════════ */
+        <KeyboardAvoidingView
+          style={s.chatContainer}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        >
+          <ScrollView
+            ref={scrollRef}
+            contentContainerStyle={s.chatScroll}
+            showsVerticalScrollIndicator={false}
+          >
+            {messages.map((msg) => {
+              const isBot = msg.sender === 'bot';
+              return (
+                <View
+                  key={msg.id}
+                  style={[s.msgWrapper, isBot ? s.msgLeft : s.msgRight]}
+                >
+                  {isBot && (
+                    <View style={s.botAvatar}>
+                      <Feather name="pocket" size={14} color="#FFF" />
+                    </View>
+                  )}
+                  <View style={[s.msgBubble, isBot ? s.bubbleBot : s.bubbleUser, shadows.sm]}>
+                    <Text style={[s.msgText, isBot ? s.textBot : s.textUser]}>
+                      {msg.text}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+            {isTyping && (
+              <View style={[s.msgWrapper, s.msgLeft]}>
+                <View style={s.botAvatar}>
+                  <Feather name="pocket" size={14} color="#FFF" />
+                </View>
+                <View style={[s.msgBubble, s.bubbleBot, shadows.sm, { flexDirection: 'row', gap: 6, alignItems: 'center' }]}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={[s.msgText, s.textBot, { fontStyle: 'italic' }]}>thinking...</Text>
+                </View>
+              </View>
+            )}
+          </ScrollView>
+
+          {/* Chat Input Field (Natural sibling inside Flex, pushed by keyboard) */}
+          <View style={[s.inputBar, shadows.lg]}>
+            <TextInput
+              style={s.chatInput}
+              placeholder="Ask me about Ustad G..."
+              placeholderTextColor={colors.textTertiary}
+              value={inputText}
+              onChangeText={setInputText}
+              onSubmitEditing={handleSendMessage}
+            />
+            <Pressable
+              style={[s.sendBtn, !inputText.trim() && s.sendBtnDisabled]}
+              onPress={handleSendMessage}
+              disabled={!inputText.trim()}
+            >
+              <Feather name="send" size={18} color={inputText.trim() ? colors.primary : colors.textTertiary} />
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      )}
     </View>
   );
 }
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
-
-  /* Header */
   headerSafe: {
-    backgroundColor: colors.background,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: colors.divider,
-    paddingBottom: spacing.sm,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.ms, flex: 1 },
-  backBtn: {
-    width: 40, height: 40, borderRadius: 20,
-    backgroundColor: colors.surface,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: colors.border,
-  },
-  headingCol: { flexDirection: 'column', gap: 2 },
-  headerBrand: {
-    fontSize: 26, fontWeight: '800',
-    color: colors.textPrimary, letterSpacing: -0.5,
-  },
-  headerSub: {
-    fontSize: typography.sizes.xs, fontWeight: '600',
-    color: colors.textTertiary,
   },
   helpIcon: {
     width: 44, height: 44, borderRadius: 14,
@@ -363,181 +418,245 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: colors.accentSoft,
   },
 
-  /* Tabs */
-  tabs: {
+  /* Tabs styling */
+  tabBar: {
     flexDirection: 'row',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    marginTop: spacing.xs,
+    backgroundColor: '#FFFFFF',
+    padding: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider,
   },
-  tab: {
+  tabBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 17,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
   },
-  tabActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+  tabBtnActive: {
+    backgroundColor: colors.accentLight,
   },
   tabText: {
-    fontSize: typography.sizes.sm,
+    fontSize: 13,
     fontWeight: '600',
     color: colors.textSecondary,
   },
-  tabTextActive: { color: colors.textOnPrimary },
+  tabTextActive: {
+    color: colors.primary,
+    fontWeight: '800',
+  },
 
-  /* Scroll */
-  scroll: { paddingTop: spacing.md, paddingHorizontal: spacing.md },
+  scroll: { padding: spacing.md, paddingBottom: 40 },
 
-  /* Role banner */
-  roleBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.ms,
-    backgroundColor: colors.accentLight,
-    borderRadius: radii.card,
-    borderWidth: 1.5,
-    borderColor: colors.accentSoft,
-    padding: spacing.md,
+  sectionTitle: {
+    fontSize: 12, fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+    marginBottom: 12,
+    marginTop: 10,
+  },
+
+  /* Contact list */
+  contactGrid: {
+    flexDirection: 'column',
+    gap: 10,
     marginBottom: spacing.lg,
   },
-  roleIcon: {
-    width: 42, height: 42, borderRadius: 13,
-    backgroundColor: 'rgba(255, 194, 26, 0.25)',
+  contactCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 14,
+  },
+  contactIconWrap: {
+    width: 44, height: 44, borderRadius: 12,
     alignItems: 'center', justifyContent: 'center',
   },
-  roleInfo: { flex: 1 },
-  roleLabel: {
-    fontSize: typography.sizes.xxs, fontWeight: '700',
-    color: colors.accentDeep, letterSpacing: 0.8,
-    marginBottom: 2,
+  contactLabel: {
+    fontSize: 14, fontWeight: '700',
+    color: colors.textPrimary,
   },
-  roleSub: {
-    fontSize: typography.sizes.xs, fontWeight: '500',
-    color: colors.textSecondary, lineHeight: 17,
+  contactSub: {
+    flex: 1,
+    textAlign: 'right',
+    fontSize: 13, fontWeight: '600',
+    color: colors.accentDeep,
   },
 
-  /* FAQ Card */
+  /* FAQs */
   faqCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     overflow: 'hidden',
     marginBottom: spacing.lg,
   },
-
-  /* Help card */
-  helpCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    alignItems: 'center',
+  faqItem: {
+    padding: 16,
   },
-  helpCardIcon: {
-    width: 56, height: 56, borderRadius: 28,
-    backgroundColor: colors.accentLight,
-    alignItems: 'center', justifyContent: 'center',
-    marginBottom: spacing.ms,
+  faqDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider,
   },
-  helpCardTitle: {
-    fontSize: typography.sizes.lg, fontWeight: '800',
-    color: colors.textPrimary, marginBottom: 4,
-  },
-  helpCardSub: {
-    fontSize: typography.sizes.xs, fontWeight: '500',
-    color: colors.textSecondary, textAlign: 'center',
-    lineHeight: 18, marginBottom: spacing.md,
-  },
-  helpCardBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: colors.accent,
-    paddingHorizontal: spacing.lg, paddingVertical: 12,
-    borderRadius: radii.button,
-  },
-  helpCardBtnText: {
-    fontSize: typography.sizes.sm, fontWeight: '700',
-    color: colors.primary,
-  },
-
-  /* Contact cards */
-  contactCard: {
+  faqHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.ms,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    marginBottom: spacing.ms,
-    minHeight: 72,
+    justifyContent: 'space-between',
+    gap: 12,
   },
-  contactIcon: {
-    width: 44, height: 44, borderRadius: 14,
-    backgroundColor: colors.accentLight,
+  faqQuestion: {
+    flex: 1,
+    fontSize: 14, fontWeight: '600',
+    color: colors.textPrimary,
+    lineHeight: 20,
+  },
+  faqChevron: {
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: colors.surface,
     alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: colors.accentSoft,
+    borderWidth: 1, borderColor: colors.border,
     flexShrink: 0,
   },
-  contactInfo: { flex: 1 },
-  contactLabel: {
-    fontSize: typography.sizes.sm, fontWeight: '700',
-    color: colors.textPrimary, marginBottom: 2,
+  faqChevronActive: {
+    backgroundColor: colors.accentLight,
+    borderColor: colors.accentSoft,
   },
-  contactDesc: {
-    fontSize: typography.sizes.xs, fontWeight: '500',
+  faqAnswer: {
+    fontSize: 13, fontWeight: '500',
     color: colors.textSecondary,
+    lineHeight: 20,
+    marginTop: 12,
+    paddingRight: 40,
   },
 
-  /* Hours card */
-  hoursCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.ms,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
+  /* Info Card */
+  infoCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.md,
-    marginTop: spacing.sm,
+    overflow: 'hidden',
     marginBottom: spacing.lg,
   },
-  hoursInfo: { flex: 1 },
-  hoursTitle: {
-    fontSize: typography.sizes.sm, fontWeight: '700',
-    color: colors.textPrimary, marginBottom: 4,
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
   },
-  hoursSub: {
-    fontSize: typography.sizes.xs, fontWeight: '500',
-    color: colors.textSecondary, lineHeight: 20,
+  infoDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  infoLabel: {
+    fontSize: 14, fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  infoValue: {
+    fontSize: 14, fontWeight: '500',
+    color: colors.textSecondary,
   },
 
-  /* Social */
-  socialRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
+  madeWith: {
+    textAlign: 'center',
+    fontSize: 13, fontWeight: '600',
+    color: colors.textTertiary,
+    marginTop: spacing.sm,
   },
-  socialBtn: {
+
+  /* Chat Container */
+  chatContainer: {
     flex: 1,
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.surface,
-    borderRadius: radii.smallCard,
+    backgroundColor: colors.background,
+  },
+  chatScroll: {
+    padding: spacing.md,
+    paddingBottom: 20,
+  },
+  msgWrapper: {
+    flexDirection: 'row',
+    marginBottom: 16,
+    alignItems: 'flex-end',
+    maxWidth: '85%',
+  },
+  msgLeft: {
+    alignSelf: 'flex-start',
+    gap: 8,
+  },
+  msgRight: {
+    alignSelf: 'flex-end',
+    justifyContent: 'flex-end',
+  },
+  botAvatar: {
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  msgBubble: {
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  bubbleBot: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 4,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: spacing.md,
   },
-  socialLabel: {
-    fontSize: typography.sizes.xxs, fontWeight: '600',
-    color: colors.textSecondary,
+  bubbleUser: {
+    backgroundColor: colors.accent,
+    borderTopRightRadius: 4,
+  },
+  msgText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  textBot: {
+    color: colors.textPrimary,
+    fontWeight: '500',
+  },
+  textUser: {
+    color: colors.primary,
+    fontWeight: '700',
+  },
+
+  /* Natural Input Bar in Flex (Pushed up cleanly by KeyboardAvoidingView) */
+  inputBar: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    padding: 12,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    gap: 10,
+  },
+  chatInput: {
+    flex: 1,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: colors.textPrimary,
+    fontWeight: '600',
+  },
+  sendBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: colors.accent,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  sendBtnDisabled: {
+    backgroundColor: colors.border,
   },
 });

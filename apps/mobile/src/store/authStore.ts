@@ -38,7 +38,7 @@ export interface AuthState {
 
   // Actions
   initialize: () => Promise<void>;
-  signUp: (email: string, password: string, fullName?: string) => Promise<{ error: string | null }>;
+  signUp: (email: string, password: string, fullName?: string, role?: string, phone?: string) => Promise<{ error: string | null }>;
   verifyOtp: (email: string, token: string, type: 'signup' | 'recovery') => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -96,8 +96,47 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
         if (event === 'SIGNED_IN' && newSession) {
           console.log('[AUTH LISTENER] SIGNED_IN — loading profile for:', newSession.user.id);
-          const { data: profile } = await profileService.getProfile(newSession.user.id);
+          let { data: profile } = await profileService.getProfile(newSession.user.id);
           console.log('[AUTH LISTENER] Profile loaded:', profile ? 'YES' : 'NULL');
+
+          // Check if this is the admin email to ensure we update role before navigation
+          const ADMIN_EMAIL = 'admin@ustadg.com';
+          const isAdmin = newSession.user.email?.trim().toLowerCase() === ADMIN_EMAIL;
+
+          if (isAdmin) {
+            console.log('[AUTH LISTENER] Admin session detected, overriding role to admin');
+            if (profile && profile.role !== 'admin') {
+              await supabase
+                .from('profiles')
+                .update({ role: 'admin', full_name: profile.full_name || 'Admin' })
+                .eq('id', newSession.user.id);
+              profile.role = 'admin';
+            } else if (!profile) {
+              const { data: newProfile } = await supabase
+                .from('profiles')
+                .upsert({
+                  id: newSession.user.id,
+                  full_name: 'Admin',
+                  role: 'admin',
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                })
+                .select()
+                .single();
+              if (newProfile) {
+                profile = newProfile as any;
+              } else {
+                profile = {
+                  id: newSession.user.id,
+                  full_name: 'Admin',
+                  role: 'admin',
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                } as any;
+              }
+            }
+          }
+
           set({ profile });
         }
 
@@ -115,11 +154,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   // ─── Sign Up ─────────────────────────────────────────────────────
 
-  signUp: async (email, password, fullName) => {
+  signUp: async (email, password, fullName, role, phone) => {
     console.log('[STORE] signUp action called');
     set({ isLoading: true, error: null });
 
-    const result = await authService.signUp(email, password, fullName);
+    const result = await authService.signUp(email, password, fullName, role, phone);
 
     console.log('[STORE] signUp result — error:', result.error ?? 'none');
     console.log('[STORE] signUp result — data:', result.data ? 'present' : 'null');
@@ -185,7 +224,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signIn: async (email, password) => {
     set({ isLoading: true, error: null });
 
+    // ─── Admin Email Detection ───
+    const ADMIN_EMAIL = 'admin@ustadg.com';
+    const isAdminAttempt = email.trim().toLowerCase() === ADMIN_EMAIL;
+
     const result = await authService.signIn(email, password);
+
 
     if (result.error) {
       set({ isLoading: false, error: result.error });
@@ -197,7 +241,65 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       // Load profile after sign in
       const { data: profile } = await profileService.getProfile(result.data.user.id);
-      set({ profile, isLoading: false });
+
+      // Check if user is blocked by admin
+      if (profile && profile.is_blocked) {
+        await supabase.auth.signOut();
+        set({ user: null, session: null, profile: null, isLoading: false, error: 'Your account has been blocked by the administrator. Please contact support.' });
+        return { error: 'Your account has been blocked by the administrator.' };
+      }
+
+      // Auto-set admin role for admin email
+      if (isAdminAttempt) {
+        console.log('[AUTH] Admin email detected, profile:', profile ? `exists (role=${profile.role})` : 'NULL');
+        
+        if (profile && profile.role !== 'admin') {
+          // Profile exists but role is not admin — update it
+          const updateResult = await supabase
+            .from('profiles')
+            .update({ role: 'admin', full_name: profile.full_name || 'Admin' })
+            .eq('id', result.data.user.id);
+          console.log('[AUTH] Updated profile role to admin:', updateResult.error?.message ?? 'success');
+          const updatedProfile = { ...profile, role: 'admin' as const };
+          set({ profile: updatedProfile, isLoading: false });
+        } else if (!profile) {
+          // No profile exists yet — create one with admin role
+          console.log('[AUTH] No profile found for admin, creating one...');
+          const { data: newProfile, error: createErr } = await supabase
+            .from('profiles')
+            .upsert({
+              id: result.data.user.id,
+              full_name: 'Admin',
+              role: 'admin',
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            })
+            .select()
+            .single();
+          console.log('[AUTH] Admin profile create result:', createErr?.message ?? 'success');
+          
+          if (newProfile) {
+            set({ profile: newProfile as any, isLoading: false });
+          } else {
+            // Fallback: set a minimal profile in state so routing works
+            set({ 
+              profile: { 
+                id: result.data.user.id, 
+                full_name: 'Admin', 
+                role: 'admin', 
+                created_at: new Date().toISOString(), 
+                updated_at: new Date().toISOString() 
+              } as any, 
+              isLoading: false 
+            });
+          }
+        } else {
+          // Profile exists and role is already admin
+          set({ profile, isLoading: false });
+        }
+      } else {
+        set({ profile, isLoading: false });
+      }
     }
 
     return { error: null };
@@ -207,6 +309,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signOut: async () => {
     set({ isLoading: true, error: null });
+    // Cleanup notification subscriptions before signing out
+    try {
+      const { useNotificationStore } = require('./notificationStore');
+      useNotificationStore.getState().cleanup();
+    } catch (e) { /* ignore if store not available */ }
     await authService.signOut();
     set({
       user: null,

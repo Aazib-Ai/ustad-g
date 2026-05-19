@@ -7,7 +7,7 @@
 export {
   geocode, calculateDistances,
   GeocodeInputSchema, DistanceInputSchema,
-  ISLAMABAD_AREAS,
+  LAHORE_AREAS,
   type GeocodeInput, type GeocodeOutput,
   type DistanceInput, type DistanceResult,
 } from './googleMapsTool';

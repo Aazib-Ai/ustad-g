@@ -35,7 +35,7 @@ export default function BookingConfirmationScreen() {
   const serviceType = params.serviceType || 'Service';
   const date = params.date || 'TBD';
   const time = params.time || 'TBD';
-  const area = params.area || 'Islamabad';
+  const area = params.area || 'Lahore';
 
   const details = [
     { label: 'Provider',    value: providerName },

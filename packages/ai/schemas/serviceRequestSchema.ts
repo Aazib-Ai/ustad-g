@@ -43,7 +43,7 @@ export const TimeSlotEnum = z.enum([
 export const IntentSchema = z.object({
   serviceType: z.string().nullable().describe('Detected service category, e.g. "AC Technician"'),
   locationText: z.string().nullable().describe('Raw location text, e.g. "G-13"'),
-  city: z.string().default('Islamabad').describe('City name'),
+  city: z.string().default('Lahore').describe('City name'),
   area: z.string().nullable().describe('Area/sector, e.g. "G-13"'),
   requestedDate: z.string().nullable().describe('Requested date, e.g. "tomorrow", "2026-05-16"'),
   requestedTime: z.string().nullable().describe('Requested time, e.g. "morning", "9:00 AM"'),

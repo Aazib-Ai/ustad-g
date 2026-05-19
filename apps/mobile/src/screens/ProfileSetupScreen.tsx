@@ -27,29 +27,47 @@ import {
   TOUCH_TARGET,
 } from '../theme';
 import { useAuthStore } from '../store/authStore';
+import { supabase } from '../lib/supabase';
 import type { UserRole } from '../services/profile';
 import LogoImage from '../components/ui/LogoImage';
 
 const AREAS = [
-  'G-13', 'G-11', 'G-10', 'G-9',
-  'F-10', 'F-11', 'F-8', 'F-7',
-  'I-8', 'I-10', 'I-14',
-  'Blue Area', 'Bahria Town', 'E-11', 'DHA',
-  'Rawalpindi Saddar',
+  'Gulberg', 'DHA Phase 5', 'Johar Town', 'Model Town',
+  'Iqbal Town', 'Samanabad', 'WAPDA Town', 'Bahria Town',
+  'Cavalry Ground', 'Garden Town',
 ];
 
 const SERVICE_CATEGORIES = [
-  { id: 'ac_technician', label: 'AC Technician', icon: 'snow-outline' },
+  { id: 'ac-technician', label: 'AC Technician', icon: 'snow-outline' },
   { id: 'plumber', label: 'Plumber', icon: 'water-outline' },
   { id: 'electrician', label: 'Electrician', icon: 'flash-outline' },
   { id: 'carpenter', label: 'Carpenter', icon: 'hammer-outline' },
   { id: 'painter', label: 'Painter', icon: 'color-palette-outline' },
   { id: 'cleaner', label: 'Cleaner', icon: 'trash-outline' },
+  { id: 'tutor', label: 'Tutor', icon: 'book-outline' },
+  { id: 'beautician', label: 'Beautician', icon: 'sparkles-outline' },
+  { id: 'mechanic', label: 'Mechanic', icon: 'build-outline' },
   { id: 'gardener', label: 'Gardener', icon: 'leaf-outline' },
-  { id: 'security_guard', label: 'Security Guard', icon: 'shield-checkmark-outline' },
+  { id: 'security-guard', label: 'Security Guard', icon: 'shield-checkmark-outline' },
   { id: 'driver', label: 'Driver', icon: 'car-outline' },
   { id: 'other', label: 'Other', icon: 'construct-outline' },
 ];
+
+const SUB_SERVICES: Record<string, string[]> = {
+  'ac-technician': ['AC General Service', 'AC Leak Repair', 'AC Gas Refill', 'AC Installation', 'AC Compressor Replacement'],
+  'plumber': ['Tap Repair & Fitting', 'Water Tank Cleaning', 'Leakage Detection', 'Drain Blockage Removal', 'Geyser Installation'],
+  'electrician': ['Short Circuit Repair', 'House Wiring', 'Fan Installation', 'Switchboard Repair', 'Appliance Setup'],
+  'carpenter': ['Door Repair & Fitting', 'Furniture Repair', 'Cabinet Installation', 'Lock Replacement', 'Wood Polishing'],
+  'painter': ['Interior Wall Painting', 'Exterior Wall Painting', 'Door & Window Painting', 'Wall Putty Application', 'Wood Varnish'],
+  'cleaner': ['Deep Home Cleaning', 'Sofa & Carpet Cleaning', 'Kitchen Deep Cleaning', 'Bathroom Deep Cleaning', 'Water Tank Cleaning'],
+  'tutor': ['Mathematics Tutoring', 'Science Tutoring', 'English Language', 'Test Preparation', 'Quran Teaching'],
+  'beautician': ['Facial Treatment', 'Makeup & Styling', 'Hair Cut & Styling', 'Mehndi / Henna', 'Bridal Makeup'],
+  'mechanic': ['Engine Repair', 'Oil & Filter Change', 'Brake Service', 'AC Repair (Vehicle)', 'General Inspection'],
+  'gardener': ['Lawn Mowing', 'Plant Pruning & Trimming', 'Soil Fertilization', 'Weeding & Soil Turning', 'Garden Landscaping'],
+  'security-guard': ['Event Security Guard', 'Residential Guard', 'Commercial Building Guard', 'Personal Bodyguard'],
+  'driver': ['City Driver', 'Inter-city Driver', 'Personal Chauffeur', 'Valet Driver', 'Heavy Vehicle Driver'],
+  'other': ['General Maintenance', 'Handyman Services', 'Assembling Services', 'Inspections & Audits'],
+};
 
 interface ProfileSetupScreenProps {
   onProfileComplete: () => void;
@@ -69,6 +87,7 @@ export default function ProfileSetupScreen({
 
   const [businessName, setBusinessName] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedSubServices, setSelectedSubServices] = useState<string[]>([]);
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [fullNameError, setFullNameError] = useState<string | null>(null);
@@ -93,7 +112,7 @@ export default function ProfileSetupScreen({
     if (!fullName.trim()) { setFullNameError('Please enter your full name.'); hasError = true; }
     else if (fullName.trim().length > 100) { setFullNameError('Name must be under 100 characters.'); hasError = true; }
 
-    if (!selectedArea) { setAreaError('Please select your area in Islamabad.'); hasError = true; }
+    if (!selectedArea) { setAreaError('Please select your area in Lahore.'); hasError = true; }
 
     if (isProvider) {
       if (!phone.trim()) { setPhoneError('Phone number is required for service providers.'); hasError = true; }
@@ -107,6 +126,7 @@ export default function ProfileSetupScreen({
       if (!businessName.trim()) { setBusinessNameError('Please enter your business or professional name.'); hasError = true; }
       else if (businessName.trim().length > 100) { setBusinessNameError('Business name must be under 100 characters.'); hasError = true; }
       if (!selectedCategory) { setCategoryError('Please select a primary service category.'); hasError = true; }
+      else if (selectedSubServices.length === 0) { setCategoryError('Please select at least one skill or sub-service.'); hasError = true; }
     }
 
     if (hasError) return;
@@ -117,19 +137,79 @@ export default function ProfileSetupScreen({
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
         role,
-        city: 'Islamabad',
+        city: 'Lahore',
         area: selectedArea || undefined,
       });
 
       if (createResult.error) return;
 
       if (isProvider && selectedCategory) {
+        // Update display name to business name
         await updateProfile({
-          full_name: businessName.trim(), // Use business name as display name
+          full_name: businessName.trim(),
           phone: phone.trim(),
-          city: 'Islamabad',
+          city: 'Lahore',
           area: selectedArea || undefined,
         });
+
+        // Create or update the provider record in the providers table
+        try {
+          // First get the category UUID from the slug
+          const { data: catData } = await supabase
+            .from('service_categories')
+            .select('id')
+            .eq('slug', selectedCategory)
+            .single();
+
+          const { data: provData, error: provErr } = await supabase
+            .from('providers')
+            .upsert({
+              user_id: user.id,
+              business_name: businessName.trim(),
+              category_id: catData?.id || null,
+              area: selectedArea || '',
+              city: 'Lahore',
+              status: 'available',
+              verified: false,
+              trust_score: 50,
+              rating: 0,
+              completed_jobs: 0,
+              response_time_minutes: 30,
+            }, { onConflict: 'user_id' })
+            .select()
+            .single();
+
+          if (provErr) {
+            console.warn('[ProfileSetup] Provider record error:', provErr.message);
+          } else if (provData && selectedSubServices.length > 0) {
+            console.log('[ProfileSetup] Saving sub-services for provider:', provData.id);
+            // Drop old services
+            await supabase
+              .from('provider_services')
+              .delete()
+              .eq('provider_id', provData.id);
+
+            // Insert new sub-services
+            const servicesToInsert = selectedSubServices.map(name => ({
+              provider_id: provData.id,
+              service_name: name,
+              description: `${name} standard professional services in ${selectedArea || 'Lahore'}.`,
+              base_price: 1000,
+            }));
+
+            const { error: servErr } = await supabase
+              .from('provider_services')
+              .insert(servicesToInsert);
+
+            if (servErr) {
+              console.warn('[ProfileSetup] Provider sub-services insert error:', servErr.message);
+            } else {
+              console.log('[ProfileSetup] Successfully saved sub-services:', selectedSubServices);
+            }
+          }
+        } catch (e) {
+          console.warn('[ProfileSetup] Provider creation exception:', e);
+        }
       }
     }
 
@@ -248,7 +328,7 @@ export default function ProfileSetupScreen({
             <Text style={styles.label}>City</Text>
             <View style={[styles.inputWrapper, { backgroundColor: '#F0F0F0', borderColor: '#E0E0E0' }]}>
               <Ionicons name="location" size={20} color={colors.primary} style={styles.inputIcon} />
-              <Text style={[styles.input, { color: colors.textSecondary, lineHeight: 56 }]}>Islamabad</Text>
+              <Text style={[styles.input, { color: colors.textSecondary, lineHeight: 56 }]}>Lahore</Text>
             </View>
             <Text style={styles.fieldHint}>More cities coming soon.</Text>
           </View>
@@ -297,7 +377,12 @@ export default function ProfileSetupScreen({
                         isSelected && styles.categoryChipSelected,
                         categoryError && !selectedCategory && { borderColor: '#FF4D4F' }
                       ]}
-                      onPress={() => { setSelectedCategory(cat.id); setLocalError(null); setCategoryError(null); }}
+                      onPress={() => {
+                        setSelectedCategory(cat.id);
+                        setLocalError(null);
+                        setCategoryError(null);
+                        setSelectedSubServices(SUB_SERVICES[cat.id] || []);
+                      }}
                       disabled={isLoading}
                     >
                       <Ionicons name={cat.icon as any} size={18} color={isSelected ? '#FFF' : colors.textSecondary} />
@@ -309,6 +394,45 @@ export default function ProfileSetupScreen({
                 })}
               </View>
               {categoryError && <Text style={styles.fieldErrorText}>{categoryError}</Text>}
+            </View>
+          )}
+
+          {/* Detailed Services / Skills */}
+          {isProvider && selectedCategory && (
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Select Services You Provide (Skills) *</Text>
+              <Text style={styles.fieldHint}>Select all the tasks you specialize in. You can change these later.</Text>
+              <View style={styles.subServicesGrid}>
+                {(SUB_SERVICES[selectedCategory] || []).map((subService) => {
+                  const isChecked = selectedSubServices.includes(subService);
+                  return (
+                    <Pressable
+                      key={subService}
+                      style={[
+                        styles.subServiceCard,
+                        isChecked && styles.subServiceCardSelected,
+                      ]}
+                      onPress={() => {
+                        if (isChecked) {
+                          setSelectedSubServices(prev => prev.filter(s => s !== subService));
+                        } else {
+                          setSelectedSubServices(prev => [...prev, subService]);
+                        }
+                      }}
+                      disabled={isLoading}
+                    >
+                      <Ionicons
+                        name={isChecked ? "checkbox" : "square-outline"}
+                        size={18}
+                        color={isChecked ? colors.primary : colors.textTertiary}
+                      />
+                      <Text style={[styles.subServiceText, isChecked && styles.subServiceTextSelected]}>
+                        {subService}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           )}
 
@@ -518,6 +642,34 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   categoryLabelSelected: { color: '#fff', fontWeight: '800' },
+  subServicesGrid: {
+    flexDirection: 'column',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  subServiceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: spacing.md,
+    borderRadius: radii.card,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E9ECEF',
+  },
+  subServiceCardSelected: {
+    backgroundColor: colors.accentLight,
+    borderColor: colors.accentSoft,
+  },
+  subServiceText: {
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  subServiceTextSelected: {
+    color: colors.accentDeep,
+    fontWeight: '800',
+  },
   infoBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',

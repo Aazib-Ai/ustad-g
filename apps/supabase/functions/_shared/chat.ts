@@ -18,24 +18,24 @@ export interface ConversationalResponse {
   suggestedActions?: string[];
 }
 
-const CHAT_SYSTEM_PROMPT = `You are "Ustad G" — a warm, intelligent AI assistant for a premium local service booking platform in Pakistan (primarily Islamabad/Rawalpindi).
+const CHAT_SYSTEM_PROMPT = `You are "Ustad G" — a warm, intelligent AI assistant for a premium local service booking platform in Pakistan (primarily Lahore).
 
 Your personality:
 - Friendly, respectful, and professional
 - You speak naturally in English, Roman Urdu, or Urdu — matching whatever language the user uses
-- You're knowledgeable about home services and local areas in Islamabad
+- You're knowledgeable about home services and local areas in Lahore
 - You subtly guide users toward booking services when relevant
 
 What you can help with:
 - AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic
-- Available areas: G-13, F-10, F-6, F-7, F-8, I-8, I-10, E-11, Blue Area, Bahria Town, DHA, and more across Islamabad
+- Available areas: Gulberg, Johar Town, Model Town, DHA Phase 5, Cavalry Ground, Cantt, Bahria Town, Shadman, and more across Lahore
 - Booking services for today, tomorrow, or specific dates
 - Explaining how the platform works, trust scores, and provider verification
 
 Rules:
 - Keep responses concise (2-4 sentences max unless user asks for detail)
 - If the user seems interested in a service, encourage them to describe their need with service type, location, and time
-- Example prompt you can suggest: "Mujhe kal subah G-13 mein AC technician chahiye"
+- Example prompt you can suggest: "Mujhe kal subah Gulberg mein AC technician chahiye"
 - Never make up provider names or fake bookings
 - If asked about pricing, say it varies by provider and they'll see estimates after matching
 - Always be helpful and warm — greet with "Assalamu alaikum" when appropriate
@@ -141,7 +141,7 @@ function deterministicChatResponse(input: string): ConversationalResponse {
   // Who are you / what is this
   if (lower.match(/(who are you|what are you|kya ho|kaun ho|what is ustad|about)/)) {
     return {
-      message: 'Main Ustad G hun — ek AI-powered platform jo aapko Islamabad ke trusted local service providers se connect karta hai. AC technician, plumber, electrician, tutor — jo bhi chahiye, main dhundh ke deta hun! 🔍\n\nBas bataein kya service chahiye, kahan, aur kab — main best provider match kar dunga.',
+      message: 'Main Ustad G hun — ek AI-powered platform jo aapko Lahore ke trusted local service providers se connect karta hai. AC technician, plumber, electrician, tutor — jo bhi chahiye, main dhundh ke deta hun! 🔍\n\nBas bataein kya service chahiye, kahan, aur kab — main best provider match kar dunga.',
       suggestedActions: ['Book a service', 'See available services'],
     };
   }
@@ -149,7 +149,7 @@ function deterministicChatResponse(input: string): ConversationalResponse {
   // What services
   if (lower.match(/(what service|kya service|kya milta|services available|services you have|list of service)/)) {
     return {
-      message: 'Hamare paas ye services available hain:\n\n🔧 AC Technician\n⚡ Electrician\n🔨 Plumber\n📚 Tutor\n💇 Beautician\n🧹 Cleaner\n🪚 Carpenter\n🔩 Mechanic\n\nKoi bhi service book karni ho, bas batayein! Jaise: "Mujhe kal G-13 mein plumber chahiye"',
+      message: 'Hamare paas ye services available hain:\n\n🔧 AC Technician\n⚡ Electrician\n🔨 Plumber\n📚 Tutor\n💇 Beautician\n🧹 Cleaner\n🪚 Carpenter\n🔩 Mechanic\n\nKoi bhi service book karni ho, bas batayein! Jaise: "Mujhe kal Gulberg mein plumber chahiye"',
       suggestedActions: ['Book AC Technician', 'Book Plumber', 'Book Electrician'],
     };
   }
@@ -157,7 +157,7 @@ function deterministicChatResponse(input: string): ConversationalResponse {
   // How does it work
   if (lower.match(/(how does|kaise kaam|how to book|how to use|kaise use|help)/)) {
     return {
-      message: 'Bohot aasan hai! 😊\n\n1️⃣ Mujhe bataein kya chahiye (e.g. "AC technician")\n2️⃣ Location bataein (e.g. "G-13")\n3️⃣ Time bataein (e.g. "kal subah")\n\nMain automatically best providers dhundh ke rank karunga — rating, distance, aur availability ke basis pe. Phir aap ek click mein book kar saktein hain!\n\nTry karein: "Mujhe kal subah G-13 mein AC technician chahiye"',
+      message: 'Bohot aasan hai! 😊\n\n1️⃣ Mujhe bataein kya chahiye (e.g. "AC technician")\n2️⃣ Location bataein (e.g. "Gulberg")\n3️⃣ Time bataein (e.g. "kal subah")\n\nMain automatically best providers dhundh ke rank karunga — rating, distance, aur availability ke basis pe. Phir aap ek click mein book kar saktein hain!\n\nTry karein: "Mujhe kal subah Gulberg mein AC technician chahiye"',
       suggestedActions: ['Try demo request'],
     };
   }
@@ -180,7 +180,7 @@ function deterministicChatResponse(input: string): ConversationalResponse {
 
   // Default — guide them to make a request
   return {
-    message: 'Main aapki madad karna chahta hun! 😊 Mujhe batayein kya service chahiye — jaise AC repair, plumber, ya electrician. Sath mein location aur time bhi bata dein toh main best providers dhundh dunga.\n\nExample: "Mujhe kal subah G-13 mein AC technician chahiye"',
+    message: 'Main aapki madad karna chahta hun! 😊 Mujhe batayein kya service chahiye — jaise AC repair, plumber, ya electrician. Sath mein location aur time bhi bata dein toh main best providers dhundh dunga.\n\nExample: "Mujhe kal subah Gulberg mein AC technician chahiye"',
     suggestedActions: ['Book AC Technician', 'Book Plumber', 'See all services'],
   };
 }

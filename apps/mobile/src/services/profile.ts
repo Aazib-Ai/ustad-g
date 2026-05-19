@@ -33,7 +33,10 @@ export interface UpdateProfileInput {
   role?: UserRole;
   city?: string;
   area?: string;
+  latitude?: number;
+  longitude?: number;
   avatar_url?: string;
+  saved_locations?: any[];
 }
 
 // ─── Profile Functions ───────────────────────────────────────────────
