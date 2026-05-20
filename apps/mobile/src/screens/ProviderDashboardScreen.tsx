@@ -98,8 +98,8 @@ export default function ProviderDashboardScreen() {
             user_id: user.id,
             business_name: profile?.full_name || user.email?.split('@')[0] || 'My Business',
             category_id: defaultCatId,
-            area: profile?.area || 'Gulberg',
-            city: profile?.city || 'Lahore',
+            area: profile?.area || '',
+            city: profile?.city || '',
             status: 'available',
             verified: false,
             trust_score: 50,
@@ -150,6 +150,7 @@ export default function ProviderDashboardScreen() {
   ];
 
   const quickActions = [
+    { icon: 'clock' as const, label: 'Availability', route: '/provider-availability' },
     { icon: 'calendar' as const, label: 'My Jobs', route: '/(provider-tabs)/provider-jobs' },
     { icon: 'message-circle' as const, label: 'Messages', route: '/(provider-tabs)/provider-messages' },
     { icon: 'user' as const, label: 'Profile', route: '/(provider-tabs)/provider-profile' },

@@ -136,39 +136,47 @@ export default StyleSheet.create({
     fontWeight: '700', fontSize: 13,
   },
 
-  /* Suggestion chips inside bubble — pill style */
+  /* Suggestion chips inside bubble — compact pill style */
   suggestRow: {
     flexDirection: 'row', flexWrap: 'wrap',
-    marginTop: spacing.sm, gap: 8,
+    marginTop: spacing.sm, gap: 6,
   },
   chip: {
-    paddingVertical: 9, paddingHorizontal: 16,
-    borderRadius: 22, backgroundColor: colors.surface,
-    borderWidth: 1.2, borderColor: colors.border,
-    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingVertical: 6, paddingHorizontal: 12,
+    borderRadius: 999, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', gap: 5,
   },
   chipText: {
-    fontSize: 13, color: colors.textPrimary, fontWeight: '700',
+    fontSize: 12, color: colors.textPrimary, fontWeight: '600',
   },
 
-  /* Quick action chips above input */
+  /* Quick action chips bar above input */
+  quickChipsBar: {
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+    maxHeight: 44,
+  },
   quickChipsScroll: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    alignItems: 'center',
   },
   quickChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingVertical: 9, paddingHorizontal: 16,
-    borderRadius: 22, backgroundColor: colors.surface,
-    borderWidth: 1.2, borderColor: colors.border,
-    marginRight: 8,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingVertical: 5, paddingHorizontal: 12,
+    borderRadius: 999, backgroundColor: colors.background,
+    borderWidth: 1, borderColor: colors.border,
+    marginRight: 6,
+    height: 30,
   },
   quickChipActive: {
     backgroundColor: colors.accentLight,
     borderColor: colors.accent,
   },
   quickChipText: {
-    fontSize: 13, fontWeight: '700', color: colors.textPrimary,
+    fontSize: 12, fontWeight: '600', color: colors.textPrimary,
   },
 
   /* Thinking state */

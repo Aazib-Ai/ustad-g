@@ -17,7 +17,6 @@ import {
   Text,
   TextInput,
   View,
-  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Keyboard,
@@ -98,27 +97,28 @@ export default function HelpSupportScreen() {
   const [isTyping, setIsTyping] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
-  // Auto scroll to end on new message or keyboard toggle
+  // Track keyboard visibility + height for manual offset
+  const [kbVisible, setKbVisible] = useState(false);
+  const [kbHeight, setKbHeight] = useState(0);
   useEffect(() => {
-    if (activeTab === 'chat') {
-      setTimeout(() => {
-        scrollRef.current?.scrollToEnd({ animated: true });
-      }, 100);
-    }
-  }, [messages, activeTab]);
-
-  useEffect(() => {
-    const keyboardDidShowListener = Keyboard.addListener(
-      'keyboardDidShow',
-      () => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (e) => {
+        setKbVisible(true);
+        setKbHeight(e.endCoordinates.height);
         if (activeTab === 'chat') {
-          scrollRef.current?.scrollToEnd({ animated: true });
+          setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
         }
-      }
+      },
     );
-    return () => {
-      keyboardDidShowListener.remove();
-    };
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => {
+        setKbVisible(false);
+        setKbHeight(0);
+      },
+    );
+    return () => { showSub.remove(); hideSub.remove(); };
   }, [activeTab]);
 
   const handleSendMessage = async () => {
@@ -337,15 +337,12 @@ export default function HelpSupportScreen() {
         </ScrollView>
       ) : (
         /* ══ TAB 2: LIVE CHATBOT SCOPED TO USTAD G ══════════════════════ */
-        <KeyboardAvoidingView
-          style={s.chatContainer}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-        >
+        <View style={s.chatContainer}>
           <ScrollView
             ref={scrollRef}
             contentContainerStyle={s.chatScroll}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
             {messages.map((msg) => {
               const isBot = msg.sender === 'bot';
@@ -380,8 +377,8 @@ export default function HelpSupportScreen() {
             )}
           </ScrollView>
 
-          {/* Chat Input Field (Natural sibling inside Flex, pushed by keyboard) */}
-          <View style={[s.inputBar, shadows.lg]}>
+          {/* Chat Input Field — manual keyboard offset */}
+          <View style={[s.inputBar, shadows.lg, { marginBottom: kbVisible ? kbHeight + 20 : 0 }]}>
             <TextInput
               style={s.chatInput}
               placeholder="Ask me about Ustad G..."
@@ -398,7 +395,7 @@ export default function HelpSupportScreen() {
               <Feather name="send" size={18} color={inputText.trim() ? colors.primary : colors.textTertiary} />
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       )}
     </View>
   );

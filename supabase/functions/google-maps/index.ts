@@ -26,7 +26,7 @@ Deno.serve(async (req: Request) => {
     switch (action) {
       case 'geocode': {
         const area = body.area as string;
-        const city = (body.city as string) || 'Islamabad';
+        const city = (body.city as string) || 'Pakistan';
         if (!area) return errorResponse('area is required');
         const result = await geocode(area, city);
         return jsonResponse(result);
@@ -37,7 +37,7 @@ Deno.serve(async (req: Request) => {
         const lng = body.lng as number;
         if (!lat || !lng) return errorResponse('lat and lng are required');
         const apiKey = Deno.env.get('GOOGLE_GEOCODING_API_KEY');
-        if (!apiKey) return jsonResponse({ address: 'Islamabad, Pakistan', source: 'fallback' });
+        if (!apiKey) return jsonResponse({ address: `${lat}, ${lng}`, source: 'fallback' });
         const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${apiKey}`;
         const res = await fetch(url);
         const data = await res.json();

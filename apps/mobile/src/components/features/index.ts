@@ -14,3 +14,7 @@ export type { TabId } from './BottomTabBar';
 export { default as AgentTraceLog } from './AgentTraceLog';
 export type { TraceStep } from './AgentTraceLog';
 export { default as ChatProviderCard } from './ChatProviderCard';
+export { default as AgentProgressPanel } from './AgentProgressPanel';
+export type { AgentStep, AgentStepStatus, DetectedEntity } from './AgentProgressPanel';
+export { default as BookingConfirmCard } from './BookingConfirmCard';
+export { default as BookingSuccessCard } from './BookingSuccessCard';

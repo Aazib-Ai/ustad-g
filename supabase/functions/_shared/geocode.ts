@@ -58,7 +58,9 @@ function localFallback(area: string, city: string): GeocodeResult {
   if (match) {
     return { latitude: match[1].lat, longitude: match[1].lng, formattedAddress: `${match[0]}, ${city}`, source: 'local_lookup' };
   }
-  return { latitude: 33.6844, longitude: 73.0479, formattedAddress: `${area}, ${city}`, source: 'local_lookup' };
+  // No hardcoded default — return 0,0 so the caller can detect failure and ask user for location
+  console.warn(`[Geocode] No coordinates found for "${area}, ${city}" — returning empty. Caller should ask user for location.`);
+  return { latitude: 0, longitude: 0, formattedAddress: `${area}, ${city}`, source: 'local_lookup' };
 }
 
 export interface DistanceResult {

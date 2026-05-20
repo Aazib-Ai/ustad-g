@@ -5,7 +5,7 @@
  * Modern 2026 Layout.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -31,11 +31,7 @@ import { supabase } from '../lib/supabase';
 import type { UserRole } from '../services/profile';
 import LogoImage from '../components/ui/LogoImage';
 
-const AREAS = [
-  'Gulberg', 'DHA Phase 5', 'Johar Town', 'Model Town',
-  'Iqbal Town', 'Samanabad', 'WAPDA Town', 'Bahria Town',
-  'Cavalry Ground', 'Garden Town',
-];
+// Areas will be loaded dynamically from DB — no hardcoded area list
 
 const SERVICE_CATEGORIES = [
   { id: 'ac-technician', label: 'AC Technician', icon: 'snow-outline' },
@@ -84,6 +80,7 @@ export default function ProfileSetupScreen({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [selectedArea, setSelectedArea] = useState<string | null>(null);
+  const [city, setCity] = useState('');
 
   const [businessName, setBusinessName] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -97,6 +94,26 @@ export default function ProfileSetupScreen({
   const [categoryError, setCategoryError] = useState<string | null>(null);
 
   const { user, updateProfile, createProfile, isLoading, error, clearError } = useAuthStore();
+
+  // Fetch dynamic areas from existing providers/profiles in DB
+  const [dynamicAreas, setDynamicAreas] = useState<string[]>([]);
+  useEffect(() => {
+    const fetchAreas = async () => {
+      try {
+        const { data } = await supabase
+          .from('profiles')
+          .select('area')
+          .not('area', 'is', null);
+        if (data) {
+          const unique = [...new Set(data.map((p: any) => p.area).filter(Boolean))] as string[];
+          setDynamicAreas(unique.sort().slice(0, 12)); // show top 12
+        }
+      } catch (e) {
+        console.warn('[ProfileSetup] Area fetch failed:', e);
+      }
+    };
+    fetchAreas();
+  }, []);
 
   const handleComplete = async () => {
     setLocalError(null);
@@ -112,7 +129,8 @@ export default function ProfileSetupScreen({
     if (!fullName.trim()) { setFullNameError('Please enter your full name.'); hasError = true; }
     else if (fullName.trim().length > 100) { setFullNameError('Name must be under 100 characters.'); hasError = true; }
 
-    if (!selectedArea) { setAreaError('Please select your area in Lahore.'); hasError = true; }
+    if (!selectedArea?.trim()) { setAreaError('Please enter or select your area.'); hasError = true; }
+    if (!city.trim()) { setAreaError('Please enter your city.'); hasError = true; }
 
     if (isProvider) {
       if (!phone.trim()) { setPhoneError('Phone number is required for service providers.'); hasError = true; }
@@ -137,7 +155,7 @@ export default function ProfileSetupScreen({
         full_name: fullName.trim(),
         phone: phone.trim() || undefined,
         role,
-        city: 'Lahore',
+        city: city.trim() || 'Unknown',
         area: selectedArea || undefined,
       });
 
@@ -148,7 +166,7 @@ export default function ProfileSetupScreen({
         await updateProfile({
           full_name: businessName.trim(),
           phone: phone.trim(),
-          city: 'Lahore',
+          city: city.trim() || 'Unknown',
           area: selectedArea || undefined,
         });
 
@@ -168,7 +186,7 @@ export default function ProfileSetupScreen({
               business_name: businessName.trim(),
               category_id: catData?.id || null,
               area: selectedArea || '',
-              city: 'Lahore',
+              city: city.trim() || 'Unknown',
               status: 'available',
               verified: false,
               trust_score: 50,
@@ -193,7 +211,7 @@ export default function ProfileSetupScreen({
             const servicesToInsert = selectedSubServices.map(name => ({
               provider_id: provData.id,
               service_name: name,
-              description: `${name} standard professional services in ${selectedArea || 'Lahore'}.`,
+              description: `${name} standard professional services in ${selectedArea || city.trim() || 'your area'}.`,
               base_price: 1000,
             }));
 
@@ -325,12 +343,19 @@ export default function ProfileSetupScreen({
 
           {/* City */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>City</Text>
-            <View style={[styles.inputWrapper, { backgroundColor: '#F0F0F0', borderColor: '#E0E0E0' }]}>
-              <Ionicons name="location" size={20} color={colors.primary} style={styles.inputIcon} />
-              <Text style={[styles.input, { color: colors.textSecondary, lineHeight: 56 }]}>Lahore</Text>
+            <Text style={styles.label}>City *</Text>
+            <View style={[styles.inputWrapper, !city.trim() && areaError && styles.inputWrapperError]}>
+              <Ionicons name="location" size={20} color={!city.trim() && areaError ? '#FF4D4F' : colors.placeholder} style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Enter your city (e.g. Lahore, Islamabad, Sargodha)"
+                placeholderTextColor={colors.placeholder}
+                autoCapitalize="words"
+                value={city}
+                onChangeText={(t) => { setCity(t); setLocalError(null); setAreaError(null); }}
+                editable={!isLoading}
+              />
             </View>
-            <Text style={styles.fieldHint}>More cities coming soon.</Text>
           </View>
 
           {/* Area Selection */}
@@ -339,7 +364,7 @@ export default function ProfileSetupScreen({
               {isProvider ? 'Service Area *' : 'Your Area *'}
             </Text>
             <View style={styles.areaGrid}>
-              {AREAS.map((area) => {
+              {dynamicAreas.map((area) => {
                 const isSelected = selectedArea === area;
                 return (
                   <Pressable
@@ -358,6 +383,18 @@ export default function ProfileSetupScreen({
                   </Pressable>
                 );
               })}
+            </View>
+            <View style={[styles.inputWrapper, { marginTop: spacing.sm }]}>
+              <Ionicons name="search" size={16} color={colors.placeholder} style={styles.inputIcon} />
+              <TextInput
+                style={[styles.input, { height: 44 }]}
+                placeholder="Or type your area name..."
+                placeholderTextColor={colors.placeholder}
+                autoCapitalize="words"
+                value={selectedArea || ''}
+                onChangeText={(t) => { setSelectedArea(t); setLocalError(null); setAreaError(null); }}
+                editable={!isLoading}
+              />
             </View>
             {areaError && <Text style={styles.fieldErrorText}>{areaError}</Text>}
           </View>

@@ -15,7 +15,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet, View, Pressable, Dimensions, Animated } from 'react-native';
+import { Platform, StyleSheet, View, Pressable, Dimensions, Animated, Keyboard } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,6 +34,20 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
   
   const translateX = useRef(new Animated.Value(activeIndex * tabWidth)).current;
 
+  // Hide tab bar when keyboard is open (prevents overlap with chat input)
+  const [keyboardOpen, setKeyboardOpen] = React.useState(false);
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => setKeyboardOpen(true),
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardOpen(false),
+    );
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, []);
+
   useEffect(() => {
     // Find visual index of the active route
     const visualIndex = visibleRoutes.findIndex((r: any) => r.key === state.routes[activeIndex].key);
@@ -50,6 +64,9 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
   const animatedIndicatorStyle = {
     transform: [{ translateX }],
   };
+
+  // Don't render tab bar when keyboard is open
+  if (keyboardOpen) return null;
 
   return (
     <View style={[styles.tabBarContainer, { bottom: Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : 16 }]}>

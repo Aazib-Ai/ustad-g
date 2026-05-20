@@ -8,7 +8,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { Redirect, Tabs } from 'expo-router';
-import { Platform, StyleSheet, View, Pressable, Dimensions, Animated } from 'react-native';
+import { Platform, StyleSheet, View, Pressable, Dimensions, Animated, Keyboard } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
@@ -34,6 +34,22 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
       speed: 12,
     }).start();
   }, [activeIndex]);
+
+  // Hide tab bar when keyboard is open
+  const [keyboardOpen, setKeyboardOpen] = React.useState(false);
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => setKeyboardOpen(true),
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setKeyboardOpen(false),
+    );
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, []);
+
+  if (keyboardOpen) return null;
 
   return (
     <View style={[styles.tabBarContainer, { bottom: Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : 16 }]}>

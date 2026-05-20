@@ -125,16 +125,18 @@ Deno.serve(async (req: Request) => {
     // 7. Resolve date
     const targetDate = resolveDate(intent.requestedDate);
 
-    // 8. Geocode location
+    // 8. Geocode location — use raw locationText for best Google Maps resolution
     const t2 = Date.now();
-    const geo = await geocode(intent.area || 'Islamabad', intent.city);
+    const locationQuery = intent.locationText || intent.area || intent.city || 'Pakistan';
+    const cityHint = intent.city || 'Pakistan';
+    const geo = await geocode(locationQuery, cityHint);
     const lat = userLocation?.lat || geo.latitude;
     const lng = userLocation?.lng || geo.longitude;
     traces.push({
       node: 'locationResolutionNode', step: 3, action: 'Geocode area',
-      input: intent.area || 'Islamabad',
-      output: `${lat.toFixed(4)}, ${lng.toFixed(4)} (${geo.source})`,
-      reason: `Resolved via ${geo.source}`, status: 'success', duration_ms: Date.now() - t2,
+      input: locationQuery,
+      output: `${lat.toFixed(4)}, ${lng.toFixed(4)} (${geo.source}) → ${geo.formattedAddress}`,
+      reason: `Resolved "${locationQuery}" via ${geo.source}`, status: 'success', duration_ms: Date.now() - t2,
     });
 
     // 9. Provider discovery
@@ -162,11 +164,12 @@ Deno.serve(async (req: Request) => {
     if (!providers || providers.length === 0) {
       await persistTraces(traces, sessionId, user.id);
       return jsonResponse({
-        status: 'failed',
-        error: `Filhaal ${intent.serviceType || 'service'} providers nahi mile ${intent.area || 'is area'} mein. Koi doosra area ya service try karein! 🔍`,
+        status: 'completed',
+        providers: [],
+        error: `Filhaal ${intent.serviceType || 'service'} providers nahi mile ${intent.area || intent.city || 'is area'} mein. Koi doosra area ya service try karein! 🔍`,
         suggestedActions: [
-          `Try ${intent.serviceType || 'service'} in F-10`,
-          'Try a different service',
+          'Doosra area try karein',
+          'Doosri service try karein',
           'See all services',
         ],
         traces,
@@ -178,8 +181,8 @@ Deno.serve(async (req: Request) => {
     const distances = await calculateDistances(lat, lng,
       providers.map((p: Record<string, unknown>) => ({
         id: p.id as string,
-        lat: (p.latitude as number) || 33.68,
-        lng: (p.longitude as number) || 73.04,
+        lat: (p.latitude as number) || lat,
+        lng: (p.longitude as number) || lng,
       })),
     );
     const distMap = Object.fromEntries(distances.map(d => [d.id, d]));
@@ -312,9 +315,9 @@ function generateSmartClarification(intent: {
   // We already have service type — ask for what's missing
   if (intent.serviceType && missing.includes('location')) {
     if (lang === 'roman_urdu') {
-      return `${intent.serviceType} ke liye — aap kis area mein hain? Jaise G-13, F-10, Bahria Town 📍`;
+      return `${intent.serviceType} ke liye — aap kis area mein hain? Map se select karein ya area ka naam likhein 📍`;
     }
-    return `Great, ${intent.serviceType}! Which area are you in? e.g. G-13, F-10, Bahria Town 📍`;
+    return `Great, ${intent.serviceType}! Which area are you in? You can select from the map or type your area name 📍`;
   }
 
   if (intent.serviceType && intent.area && missing.includes('time')) {
@@ -324,11 +327,17 @@ function generateSmartClarification(intent: {
     return `${intent.serviceType} in ${intent.area} — when do you need it? Today, tomorrow, or a specific time? ⏰`;
   }
 
-  // Fallback
+  // Fallback — ask only for what's actually missing
+  const missingLabels = missing.map(f => {
+    if (f === 'location') return 'location (area/city)';
+    if (f === 'time') return 'timing';
+    if (f === 'serviceType') return 'service type';
+    return f;
+  });
   if (lang === 'roman_urdu') {
-    return `Thori aur detail chahiye — kaunsi service, kahan, aur kab chahiye? 🤔`;
+    return `Thori aur detail chahiye — ${missingLabels.join(' aur ')} batayein? 🤔`;
   }
-  return `I need a few more details — what service, where, and when? 🤔`;
+  return `I need a bit more info — could you share your ${missingLabels.join(' and ')}? 🤔`;
 }
 
 /**
@@ -340,12 +349,14 @@ function generateSlotSuggestions(intent: {
   missingFields: string[];
 }): string[] {
   if (intent.serviceType && !intent.area) {
-    return ['G-13', 'F-10', 'Bahria Town', 'DHA'];
+    // Location is missing — suggest using the map, not hardcoded areas
+    return ['📍 Select from Map'];
   }
   if (intent.serviceType && intent.area) {
     return ['Aaj subah', 'Aaj shaam', 'Kal subah', 'Kal dopahar'];
   }
-  return ['AC Technician', 'Plumber', 'Electrician', 'Cleaner'];
+  // Service missing — will be populated by the client from DB
+  return [];
 }
 
 async function persistTraces(traces: Record<string, unknown>[], sessionId: string, userId: string) {

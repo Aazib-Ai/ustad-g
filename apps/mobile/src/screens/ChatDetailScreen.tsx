@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Linking,
   Platform,
   Pressable,
@@ -64,6 +63,28 @@ export default function ChatDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const flatListRef = useRef<FlatList>(null);
+
+  // Track keyboard for manual offset (Expo Go doesn't support adjustResize)
+  const [kbVisible, setKbVisible] = useState(false);
+  const [kbHeight, setKbHeight] = useState(0);
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (e) => {
+        setKbVisible(true);
+        setKbHeight(e.endCoordinates.height);
+        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+      },
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => {
+        setKbVisible(false);
+        setKbHeight(0);
+      },
+    );
+    return () => { showSub.remove(); hideSub.remove(); };
+  }, []);
 
   // 1. Initial Load of Messages
   useEffect(() => {
@@ -299,12 +320,8 @@ export default function ChatDetailScreen() {
         />
       )}
 
-      {/* INPUT BAR */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-      >
-        <View style={[s.inputBar, shadows.lg]}>
+      {/* INPUT BAR — manual keyboard offset */}
+      <View style={[s.inputBar, shadows.lg, { marginBottom: kbVisible ? kbHeight + 20 : 0 }]}>
           <TextInput
             style={s.input}
             placeholder="Type a message..."
@@ -325,8 +342,7 @@ export default function ChatDetailScreen() {
               color={inputText.trim() ? colors.primary : colors.textTertiary}
             />
           </Pressable>
-        </View>
-      </KeyboardAvoidingView>
+      </View>
     </View>
   );
 }

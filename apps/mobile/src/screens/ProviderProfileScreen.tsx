@@ -44,6 +44,7 @@ interface SettingsRow {
 }
 
 const SETTINGS_ROWS: SettingsRow[] = [
+  { iconName: 'clock', label: 'My Availability', route: '/provider-availability' },
   { iconName: 'user', label: 'Personal Information', route: '/personal-info' },
   { iconName: 'map-pin', label: 'Service Areas', route: '/saved-locations' },
   { iconName: 'globe', label: 'Language', value: 'English', route: '/language' },
@@ -220,7 +221,7 @@ export default function ProviderProfileScreen() {
               <View style={s.infoRowItem}>
                 <Feather name="map-pin" size={13} color={colors.accentDeep} style={{ marginRight: 6 }} />
                 <Text style={s.infoRowText}>
-                  Service Area: <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{`${providerData.area || profile?.area || 'Lahore'}`}</Text>
+                  Service Area: <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{`${providerData.area || profile?.area || 'Not set'}`}</Text>
                 </Text>
               </View>
             </View>

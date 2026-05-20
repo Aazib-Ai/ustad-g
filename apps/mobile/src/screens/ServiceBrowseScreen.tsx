@@ -45,11 +45,7 @@ const SERVICE_CHIPS_FALLBACK = [
   { slug: 'mechanic',      label: 'Mechanic',    icon: 'settings' as const },
 ];
 
-const LAHORE_AREAS = [
-  'Gulberg', 'DHA Phase 5', 'Johar Town', 'Model Town',
-  'Iqbal Town', 'Samanabad', 'WAPDA Town', 'Bahria Town',
-  'Cavalry Ground', 'Garden Town',
-];
+
 
 type SortKey = 'trust_score' | 'rating' | 'price_asc' | 'price_desc';
 
@@ -77,6 +73,28 @@ export default function ServiceBrowseScreen() {
   const [sortKey, setSortKey] = useState<SortKey | null>(null);   // null = no sort applied
   const [onlyVerified, setOnlyVerified] = useState(false);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+
+  // Dynamic provider areas from DB (replaces hardcoded LAHORE_AREAS)
+  const [providerAreas, setProviderAreas] = useState<string[]>([]);
+  useEffect(() => {
+    const fetchAreas = async () => {
+      try {
+        const { data } = await supabase
+          .from('providers')
+          .select('area')
+          .not('area', 'is', null)
+          .not('user_id', 'is', null);
+        if (data) {
+          // Get unique areas, sorted alphabetically
+          const unique = [...new Set(data.map((p: any) => p.area).filter(Boolean))] as string[];
+          setProviderAreas(unique.sort());
+        }
+      } catch (e) {
+        console.warn('[ServiceBrowse] Area fetch failed:', e);
+      }
+    };
+    fetchAreas();
+  }, []);
 
   // Only drawer filters count (chips are inline, not drawer filters)
   const drawerFilterCount = [
@@ -374,7 +392,7 @@ export default function ServiceBrowseScreen() {
                 </Pressable>
               )}
               <View style={styles.areaGrid}>
-                {LAHORE_AREAS.map(area => {
+                {providerAreas.map(area => {
                   const active = selectedArea === area;
                   return (
                     <Pressable
@@ -386,6 +404,9 @@ export default function ServiceBrowseScreen() {
                     </Pressable>
                   );
                 })}
+                {providerAreas.length === 0 && (
+                  <Text style={{ fontSize: 12, color: colors.textTertiary, fontStyle: 'italic' }}>Loading areas...</Text>
+                )}
               </View>
 
               {/* ── Sort by ── */}
