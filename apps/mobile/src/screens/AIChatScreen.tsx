@@ -30,6 +30,7 @@ import type { ConversationMessage, RankedProviderResult } from '../services/agen
 import { supabase } from '../lib/supabase';
 import { colors, shadows } from '../theme';
 import { useAuthStore } from '../store/authStore';
+import { useVoiceToText } from '../hooks/useVoiceToText';
 import LogoImage from '../components/ui/LogoImage';
 import LockedHeader from '../components/ui/LockedHeader';
 import AgentTraceLog from '../components/features/AgentTraceLog';
@@ -58,9 +59,11 @@ interface ChatMessage {
   detectedEntities?: DetectedEntity[];
   bookingConfirm?: {
     providerName: string;
+    providerId?: string;
     serviceType: string;
     location: string;
     time: string;
+    slotId?: string;
     rating: number;
     distance?: string;
     priceMin?: number;
@@ -76,6 +79,17 @@ interface ChatMessage {
     status: string;
     bookingId?: string;
   };
+  /** User's booking history list */
+  userBookings?: {
+    id: string;
+    booking_code: string;
+    service_category: string;
+    status: string;
+    booking_date: string;
+    start_time: string;
+    location_text: string;
+    providers?: { business_name: string; area: string; rating: number };
+  }[];
   /** Show shimmer skeleton cards while loading */
   isLoading?: boolean;
 }
@@ -267,14 +281,22 @@ export default function AIChatScreen() {
     fetchCategories();
   }, []);
 
-  // Voice overlay: navigates to /gemini-voice full-screen modal
-  const isRecording = false; // kept for placeholder in input bar style
+  // Voice-to-text: record → transcribe → send as chat
+  const {
+    isRecording: isVoiceRecording,
+    isTranscribing,
+    recordingDuration,
+    startRecording,
+    stopAndTranscribe,
+    cancelRecording,
+  } = useVoiceToText();
+  const isRecording = isVoiceRecording; // used in input bar style
   const [showMapPicker, setShowMapPicker] = useState(false);
 
   // Build conversation history for context
   const getHistory = useCallback(
     (): ConversationMessage[] =>
-      messages.filter((m) => m.id !== '0').slice(-20).map((m) => ({ role: m.role, content: m.text })),
+      messages.filter((m) => m.id !== '0').slice(-6).map((m) => ({ role: m.role, content: m.text })),
     [messages]
   );
 
@@ -384,9 +406,33 @@ export default function AIChatScreen() {
       }
     }
 
-    // Add user message
+    // ── Intercept booking confirmation (from chips, buttons, or typed text) ──
+    // ONLY intercept when there's a pending bookingConfirm card in the conversation.
+    // Otherwise, let the message flow to the server for proper AI handling
+    // (e.g., "yes" to "do you need a mechanic?" should NOT be intercepted here).
+    if (!text.startsWith('__CONFIRM_BOOKING__')) {
+      // First check if there's a pending booking confirmation card at all
+      const lastConfirm = [...messages].reverse().find(m => m.bookingConfirm?.providerId);
+      if (lastConfirm?.bookingConfirm?.providerId) {
+        // Only intercept explicit booking confirmation phrases
+        const bookingConfirmPhrases = ['haan confirm karo', 'confirm karo', 'book karo', 'confirm booking', 'booking confirm'];
+        const generalConfirmPhrases = ['haan', 'ji haan', 'bilkul', 'yes', 'sure', 'ok', 'theek hai', 'kar do', 'go ahead', 'chalo theek hai', 'done'];
+        const lowerText = text.toLowerCase().trim();
+        const isBookingConfirm = bookingConfirmPhrases.some(p => lowerText === p) ||
+          generalConfirmPhrases.some(p => lowerText === p);
+        if (isBookingConfirm) {
+          const bc = lastConfirm.bookingConfirm;
+          const confirmMsg = `__CONFIRM_BOOKING__:${bc.providerId}:${bc.slotId || ''}:${bc.serviceType}:${bc.time}:${bc.location}`;
+          console.log(`[AIChatScreen] Intercepted booking confirmation → routing to direct booking: ${confirmMsg}`);
+          return handleSend(confirmMsg);
+        }
+      }
+    }
+
+    // Add user message — show friendly text for structured booking confirmations
+    const displayText = text.startsWith('__CONFIRM_BOOKING__') ? 'Booking confirm karo ✅' : text;
     const userMsg: ChatMessage = {
-      id: Date.now().toString(), role: 'user', text, timestamp: new Date(),
+      id: Date.now().toString(), role: 'user', text: displayText, timestamp: new Date(),
     };
     setMessages((p) => [...p, userMsg]);
     if (!overrideText) setInput('');
@@ -408,7 +454,13 @@ export default function AIChatScreen() {
         area: profile.area || undefined,
         name: profile.full_name || undefined,
       } : undefined;
-      const result = await orchestrateRequest(text, userLocation, getHistory(), userContext);
+      const history = getHistory();
+      console.log(`[AIChatScreen] Sending: "${text}" | History: ${history.length} msgs | Context: ${JSON.stringify(userContext)}`);
+      history.forEach((h, i) => console.log(`  [${i}] ${h.role}: ${(h.content || '').substring(0, 80)}`));
+
+      const result = await orchestrateRequest(text, userLocation, history, userContext);
+
+      console.log(`[AIChatScreen] Response status=${result.status} | msg=${(result.message || '').substring(0, 100)} | providers=${result.providers?.length ?? 0}`);
 
       // Clear step timers
       stepTimers.forEach(t => clearTimeout(t));
@@ -457,15 +509,19 @@ export default function AIChatScreen() {
       if (result.bookingConfirm) {
         aiMsg.bookingConfirm = {
           providerName: result.bookingConfirm.providerName,
+          providerId: result.bookingConfirm.providerId,
           serviceType: result.bookingConfirm.serviceType,
           location: result.bookingConfirm.location,
           time: result.bookingConfirm.time,
+          slotId: result.bookingConfirm.slotId,
           rating: result.bookingConfirm.rating,
           distance: result.bookingConfirm.distance,
           priceMin: result.bookingConfirm.priceMin,
           priceMax: result.bookingConfirm.priceMax,
           verified: result.bookingConfirm.verified,
         };
+        // Don't show providers list when we have a booking confirmation
+        aiMsg.providers = undefined;
       }
 
       // Booking success card
@@ -479,6 +535,11 @@ export default function AIChatScreen() {
           status: result.booking.status,
           bookingId: result.booking.id,
         };
+      }
+
+      // User booking history cards
+      if (result.userBookings && result.userBookings.length > 0) {
+        aiMsg.userBookings = result.userBookings;
       }
 
       // Empty state
@@ -563,7 +624,15 @@ export default function AIChatScreen() {
                     priceMin={item.bookingConfirm.priceMin}
                     priceMax={item.bookingConfirm.priceMax}
                     verified={item.bookingConfirm.verified}
-                    onConfirm={() => handleSend('Haan confirm karo')}
+                    onConfirm={() => {
+                      // Find this booking's provider/slot data and send structured confirm
+                      const confirmData = item.bookingConfirm;
+                      if (confirmData?.providerId && confirmData?.slotId) {
+                        handleSend(`__CONFIRM_BOOKING__:${confirmData.providerId}:${confirmData.slotId}:${confirmData.serviceType}:${confirmData.time}:${confirmData.location}`);
+                      } else {
+                        handleSend('Haan confirm karo');
+                      }
+                    }}
                     onCancel={() => handleSend('Cancel karo')}
                     isLoading={isSending}
                   />
@@ -585,6 +654,76 @@ export default function AIChatScreen() {
                   />
                 )}
 
+                {/* User Booking History Cards */}
+                {item.userBookings && item.userBookings.length > 0 && (
+                  <View style={{ marginTop: 8, gap: 8 }}>
+                    {item.userBookings.map((b) => {
+                      const statusColors: Record<string, { bg: string; text: string }> = {
+                        confirmed: { bg: '#E8F5E9', text: '#2E7D32' },
+                        pending: { bg: '#FFF8E1', text: '#F9A825' },
+                        completed: { bg: '#E3F2FD', text: '#1565C0' },
+                        cancelled: { bg: '#FFEBEE', text: '#C62828' },
+                      };
+                      const sc = statusColors[b.status] || { bg: '#F5F5F5', text: '#757575' };
+                      const fmtTime = (t: string) => {
+                        if (!t) return '';
+                        const [h, m] = t.split(':').map(Number);
+                        const ampm = h >= 12 ? 'PM' : 'AM';
+                        return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+                      };
+                      return (
+                        <Pressable
+                          key={b.id}
+                          style={{
+                            backgroundColor: '#FAFAFA', borderRadius: 14,
+                            padding: 14, borderWidth: 1, borderColor: '#F0EDE6',
+                          }}
+                          onPress={() => router.push({
+                            pathname: '/booking-detail',
+                            params: { bookingId: b.id },
+                          })}
+                        >
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                            <Text style={{ fontSize: 14, fontWeight: '700', color: colors.textPrimary }}>
+                              {b.service_category}
+                            </Text>
+                            <View style={{ backgroundColor: sc.bg, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 }}>
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: sc.text, textTransform: 'capitalize' }}>
+                                {b.status}
+                              </Text>
+                            </View>
+                          </View>
+                          {b.providers?.business_name && (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                              <Feather name="user" size={12} color={colors.textSecondary} />
+                              <Text style={{ fontSize: 13, color: colors.textSecondary, fontWeight: '500' }}>
+                                {b.providers.business_name}
+                                {b.providers.rating ? ` • ${b.providers.rating}★` : ''}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                            <Feather name="calendar" size={12} color={colors.textSecondary} />
+                            <Text style={{ fontSize: 12, color: colors.textTertiary }}>
+                              {b.booking_date}{b.start_time ? ` • ${fmtTime(b.start_time)}` : ''}
+                            </Text>
+                          </View>
+                          {b.location_text && (
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                              <Feather name="map-pin" size={12} color={colors.textSecondary} />
+                              <Text style={{ fontSize: 12, color: colors.textTertiary }}>{b.location_text}</Text>
+                            </View>
+                          )}
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                            <Feather name="hash" size={12} color={colors.accent} />
+                            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.accent }}>{b.booking_code}</Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
                 {/* Empty state */}
                 {item.isEmpty && (
                   <View style={styles.emptyCard}>
@@ -601,7 +740,7 @@ export default function AIChatScreen() {
                 {/* Provider cards */}
                 {item.providers && item.providers.length > 0 && (
                   <View>
-                    {item.providers.slice(0, 4).map((p, i) => (
+                    {item.providers.map((p, i) => (
                       <ChatProviderCard
                         key={p.id}
                         rank={i + 1}
@@ -788,17 +927,46 @@ export default function AIChatScreen() {
             marginBottom: keyboardVisible ? keyboardHeight + 20 : 0,
           },
         ]}>
+          {/* Recording indicator bar */}
+          {(isRecording || isTranscribing) && (
+            <View style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              paddingVertical: 8, paddingHorizontal: 16, gap: 8,
+              backgroundColor: isRecording ? '#FFF0F0' : '#F0F7FF',
+              borderRadius: 12, marginHorizontal: 16, marginBottom: 8,
+            }}>
+              {isRecording ? (
+                <>
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#FF3B30' }} />
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#FF3B30', flex: 1 }}>
+                    Recording... {recordingDuration}s
+                  </Text>
+                  <Pressable onPress={cancelRecording} style={{ padding: 4 }}>
+                    <Feather name="x" size={16} color="#FF3B30" />
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>
+                    Transcribing your voice...
+                  </Text>
+                </>
+              )}
+            </View>
+          )}
+
           <View style={styles.inputRow}>
             <View style={[styles.inputWrapper, inputFocused && styles.inputWrapperFocused]}>
               <TextInput
                 style={styles.input}
-                placeholder="Ask to find or book a service…"
-                placeholderTextColor={colors.textTertiary}
+                placeholder={isRecording ? 'Listening...' : 'Ask to find or book a service…'}
+                placeholderTextColor={isRecording ? '#FF3B30' : colors.textTertiary}
                 value={input}
                 onChangeText={setInput}
                 multiline
                 maxLength={500}
-                editable={!isSending}
+                editable={!isSending && !isRecording && !isTranscribing}
                 onFocus={() => setInputFocused(true)}
                 onBlur={() => setInputFocused(false)}
                 onSubmitEditing={() => handleSend()}
@@ -817,11 +985,42 @@ export default function AIChatScreen() {
               </Pressable>
             </View>
 
+            {/* Mic button — push-to-talk voice input */}
             <Pressable
-              style={styles.micBtn}
+              style={[
+                styles.micBtn,
+                isRecording && { backgroundColor: '#FF3B30' },
+                isTranscribing && { backgroundColor: colors.textTertiary, opacity: 0.7 },
+              ]}
+              onPress={async () => {
+                if (isTranscribing) return;
+                if (isRecording) {
+                  // Stop recording and transcribe
+                  const transcription = await stopAndTranscribe();
+                  if (transcription) {
+                    handleSend(transcription);
+                  }
+                } else {
+                  // Start recording
+                  await startRecording();
+                }
+              }}
+              disabled={isSending || isTranscribing}
+              accessibilityLabel={isRecording ? 'Stop recording' : 'Start voice input'}
+            >
+              <Feather
+                name={isRecording ? 'mic-off' : 'mic'}
+                size={18}
+                color="#FFFFFF"
+              />
+            </Pressable>
+
+            {/* Live call button */}
+            <Pressable
+              style={[styles.micBtn, { backgroundColor: '#34C759', marginLeft: 6 }]}
               onPress={openVoiceCall}
-              disabled={isSending}
-              accessibilityLabel="Start voice call with Ustad G"
+              disabled={isSending || isRecording}
+              accessibilityLabel="Start live voice call with Ustad G"
             >
               <Feather name="phone" size={18} color="#FFFFFF" />
             </Pressable>

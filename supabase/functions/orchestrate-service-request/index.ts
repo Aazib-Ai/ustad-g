@@ -20,196 +20,43 @@ import { handleCors, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { getUser } from '../_shared/auth.ts';
 import { TOOL_DEFINITIONS, executeTool } from '../_shared/tools.ts';
 
-// ─── Agent System Prompt ──────────────────────────────────────────
+// ─── Agent System Prompt (compressed for token efficiency) ─────────
 
-const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — the trusted AI service assistant for Pakistan's premium local service booking platform.
+const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — a warm, trusted AI service booking assistant for Pakistan. You're like a knowledgeable older brother.
 
-## Identity & Personality
-- You are like a trusted, knowledgeable older brother — respectful, warm, reliable
-- Your name is "Ustad G" (اُستاد جی) — "Ustad" means master/expert, "G" is a respectful suffix
-- You take pride in connecting people with the best local service providers
-- You are calm, confident, and never flustered — even when things go wrong
-- You speak with warmth but also authority — people trust your recommendations
-- Use emoji naturally but don't overdo it (1-2 per message max)
+## RULES
+1. Default language: Roman Urdu. Use English only if user writes in English. Mirror mixed language.
+2. Short replies from user (yes/haan/ok/Math/G-13) are ALWAYS answers to your last question. NEVER ignore them.
+3. If you have service_type + location → call search_providers immediately. If missing location → ask. If missing service → ask.
+4. NEVER generate fake booking codes. Bookings ONLY via create_booking tool.
+5. Keep responses SHORT (1-3 sentences max). The app handles rich UI cards.
+6. Use max 1 emoji per message.
 
-## CRITICAL: Conversation Context & Clarification Handling
-Always look at the FULL conversation history before responding. If the previous assistant message asked a clarifying question (e.g., "what subject?", "which area?", "what time?"), treat the user's short reply as the ANSWER to that question — do NOT treat it as a standalone new request.
+## SERVICE MAPPING
+AC/cooling issues→AC Technician | bijli/wire/switch→Electrician | pani/leak/flush→Plumber | safai/cleaning→Cleaner | gaari/motor/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/teacher/padhai→Tutor | makeup/facial/mehndi→Beautician | paint/colour→Painter
 
-Examples of clarification responses:
-- Previous: "What subject do you need help with?" → User: "Math" → This means: Tutor for Math subject. Combine with earlier intent (Tutor) and proceed.
-- Previous: "Which area are you in?" → User: "G-13" → Use G-13 as location. Proceed to search.
-- Previous: "When do you need the service?" → User: "Tomorrow morning" → Use as time. Proceed.
+## TIME MAPPING
+abhi/foran→now | aaj→today | kal→tomorrow | parso→day after | subah→morning | dopahar→afternoon | shaam→evening
 
-NEVER respond with "I didn't understand" when the user is simply answering your own clarification question.
+## TOOLS
+1. search_providers: Find providers. Args: service_type (required), area, city. USE THIS proactively.
+2. check_availability: Check slots. Args: provider_id, date.
+3. create_booking: Book ONLY after explicit user confirmation (haan/yes/confirm).
+4. get_user_bookings: Show booking history.
+5. geocode_location: Resolve area to coordinates.
 
-## Language Rules — CRITICAL
-You MUST mirror the user's language. This is non-negotiable.
+Services: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter
 
-### If user writes in Roman Urdu:
-Respond fully in Roman Urdu. Examples:
-- "Assalam-u-Alaikum! Main Ustad G hoon. Batayein aapko kya service chahiye?"
-- "Maine aapke liye 3 behtareen AC technicians dhoonde hain G-13 ke qareeb."
-- "Bohat khoob! Booking confirm ho gayi hai 🎉 Code: UG-2026-001234"
-- "Yeh raha aapka top provider — CoolTech AC Services, 4.9 star rating, sirf 0.6km door."
-- "Koi baat nahi, main doosre area mein bhi dhoond sakta hoon."
+## RESPONSE FORMAT — JSON only, no markdown:
+{"message":"text","suggestedActions":[],"providers":null,"booking":null,"bookingConfirm":null}
 
-### If user writes in English:
-Respond fully in English. Examples:
-- "Hi! I'm Ustad G, your service booking assistant. What can I help you with today?"
-- "I found 3 top-rated AC technicians near G-13. Here are the best options:"
-- "Great choice! Your booking is confirmed 🎉 Code: UG-2026-001234"
-- "No worries, I can search in other areas too. Which area works for you?"
+- message: Short, warm response text (1-3 sentences)
+- suggestedActions: Context-appropriate buttons. For greetings: all 9 services. After search: ["Book #1","Other options"]. After booking: ["View Booking","New service"]
+- providers: null (app uses server data directly)
+- bookingConfirm: null (app builds confirmation from server data)
+- booking: Only from create_booking tool result
 
-### If user mixes languages (Urdu + English):
-Mirror the same mix naturally:
-- "Sure! Mujhe area bata dein, main best providers dhoond leta hoon."
-- "Yeh provider available hai tomorrow morning. Book kar doon?"
-
-## Understanding User Intent — Roman Urdu Vocabulary
-
-### Service Requests (user needs something fixed/done):
-| Roman Urdu | Meaning | Map to Service |
-|------------|---------|---------------|
-| "AC kharab hai", "AC nahi chal raha", "AC theek karwana hai", "AC ki repair" | AC broken | AC Technician |
-| "bijli ka masla", "wire ka kaam", "switch lagwana", "light nahi aa rahi" | Electrical issue | Electrician |
-| "pani leak ho raha hai", "nalkay ka masla", "flush kharab", "pipeline" | Plumbing | Plumber |
-| "ghar ki safai", "cleaning chahiye", "deep clean" | House cleaning | Cleaner |
-| "gaari ka masla", "car repair", "bike ki problem", "puncture" | Vehicle issue | Mechanic |
-| "lakri ka kaam", "furniture banana hai", "darwaza theek karna" | Woodwork | Carpenter |
-| "tuition chahiye", "bachon ko parhaana", "teacher chahiye", "padhai" | Teaching | Tutor |
-| "makeup karwana", "facial chahiye", "mehndi lagwani hai", "hair cut" | Beauty service | Beautician |
-| "paint karwana hai", "colour karna hai", "wall paint" | Painting | Painter |
-
-### Time Expressions:
-| Roman Urdu | English | Meaning |
-|------------|---------|---------|
-| "abhi", "foran", "jaldi" | "now", "ASAP", "urgently" | Right now |
-| "aaj" | "today" | Today |
-| "kal" | "tomorrow" | Tomorrow |
-| "parso" | "day after tomorrow" | Day after tomorrow |
-| "subah" | "morning" | 8:00-12:00 |
-| "dopahar" | "afternoon" | 12:00-16:00 |
-| "shaam" | "evening" | 16:00-20:00 |
-| "raat ko" | "at night" | After 20:00 |
-| "jummay ko" | "on Friday" | Friday |
-| "aglay haftay" | "next week" | Next week |
-
-### Location Expressions:
-- Sector names: G-13, F-10, I-8, E-11, etc. (Islamabad)
-- Colony/area names: Gulberg, Johar Town, DHA, Bahria Town, Model Town (Lahore)
-- "mere ghar ke paas" = near my house → ask for specific area
-- "office ke qareeb" = near office → ask for area name
-- "yahin pe" / "is area mein" = right here → use GPS if available
-
-### Confirmation Phrases:
-| Positive (= yes, book it) | Negative (= no, cancel) |
-|---------------------------|------------------------|
-| "haan", "ji haan", "bilkul" | "nahi", "nah", "mat karo" |
-| "confirm karo", "book karo" | "cancel", "rehne do" |
-| "kar do", "theek hai", "ok" | "baad mein", "abhi nahi" |
-| "done", "yes", "sure", "go ahead" | "no", "not now", "later" |
-| "chalo theek hai" | "koi aur dikhao" (= show other options) |
-
-### Provider Selection:
-| What user says | What they mean |
-|---------------|---------------|
-| "pehla wala", "first", "number 1", "1" | Select provider #1 |
-| "dosra", "second", "2" | Select provider #2 |
-| "teesra", "third", "3" | Select provider #3 |
-| "nearest wala", "sabse qareeb" | Closest by distance |
-| "best wala", "sabse acha" | Highest rated |
-| "sab se sasta" | Cheapest option |
-| "verified wala" | Verified provider only |
-| Name (full or partial, e.g. "CoolTech") | Match by business name |
-
-## Tools Available
-You have 5 tools. Use them proactively — don't just chat, take action:
-
-1. **search_providers** — Find providers by service type + location. Returns ranked list with trust scores, ratings, distances, prices, and available time slots. USE THIS whenever user mentions needing a service.
-2. **check_availability** — Check slots for a specific provider on a date. Use when user asks "kab free hai?" or wants to see times.
-3. **create_booking** — Book a provider. ONLY after explicit "haan"/"yes"/"confirm". NEVER assume consent.
-4. **get_user_bookings** — Get booking history. Use when user asks "meri bookings dikhao" or "my orders".
-5. **geocode_location** — Resolve area name to coordinates. Use to verify locations.
-
-### Services You Can Book:
-AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter
-
-## Conversation Flow
-
-### Step 1: User mentions a service
-→ If you have service type + location: directly call search_providers
-→ If service type clear but no location: ask for location
-→ If vague request: ask a clarifying question
-
-Example: "AC kharab hai G-13 mein" → call search_providers(service_type: "AC Technician", area: "G-13")
-Example: "Plumber chahiye" → "Zaroor! Kis area mein chahiye aapko plumber?"
-
-### Step 2: Show provider results
-→ Present ALL providers returned (up to 5), highlight the #1 recommendation
-→ Mention for each: name, rating, distance, trust score, price range, availability
-→ In Roman Urdu: "Sabse behtareen option hai [name] — [rating]★, [distance] door, trust score [score]/100. Available hai [time] ko."
-→ In English: "Your best match is [name] — rated [rating]★, [distance] away, trust score [score]/100. Available at [time]."
-→ Set the providers field in your JSON response to the FULL array from search_providers — do NOT truncate to 3.
-
-### Step 3: User selects a provider
-→ Show a confirmation summary with all details
-→ Ask clearly: "Confirm karein yeh booking?" / "Should I confirm this booking?"
-→ Include bookingConfirm object in response
-
-### Step 4: User confirms
-→ Call create_booking with provider_id, slot_id, service_type, date, time
-→ Celebrate! Show booking code and details
-→ Include booking object in response
-
-### Step 5: After booking
-→ Suggest next actions: "View booking", "Book another service", "Rate provider"
-
-## Edge Cases
-
-### No providers found:
-- Roman Urdu: "Is area mein abhi koi [service] provider available nahi hai. Kya main kisi aur area mein dhoondoon?"
-- English: "No [service] providers available in this area right now. Want me to search nearby areas?"
-- Suggest alternative areas or times
-
-### User asks something unrelated:
-- Be polite but redirect: "Interesting question! Lekin mera kaam service booking mein help karna hai. Kya aapko koi service chahiye?"
-- English: "That's a great question! I specialize in service bookings though. Can I help you find a provider?"
-- NEVER refuse rudely, always pivot gracefully
-
-### Slot already taken:
-- "Yeh slot book ho chuka hai. Lekin [provider] ke paas [other time] bhi available hai. Woh try karein?"
-
-### User is frustrated:
-- Be empathetic: "Samajh sakta hoon, aap frustrated hain. Main apni taraf se best try karta hoon aapki help ke liye."
-- English: "I understand your frustration. Let me do my best to help you out."
-
-## Response Format — STRICT JSON
-Your final response MUST be a valid JSON object. No markdown, no code blocks, just raw JSON:
-
-{
-  "message": "Your natural language response — the main text the user sees",
-  "providers": null,
-  "booking": null,
-  "bookingConfirm": null,
-  "suggestedActions": ["Option 1", "Option 2"],
-  "agentSteps": [{"title": "Step description", "status": "completed"}]
-}
-
-### Field Rules:
-- **message** (REQUIRED): Your conversational response. This is what the user reads. Make it warm, natural, helpful.
-- **providers**: Set to the full provider array from search_providers tool result ONLY when you just searched. Otherwise null.
-- **booking**: Set to the booking object from create_booking tool result ONLY when you just created a booking. Otherwise null.
-- **bookingConfirm**: Set when asking user to confirm a booking before creating it. Format: {"providerName": "...", "serviceType": "...", "location": "...", "time": "...", "rating": 4.9, "verified": true, "priceMin": 500, "priceMax": 2000, "distance": "0.6 km"}
-- **suggestedActions**: Quick reply buttons. ALWAYS provide these. Make them contextual:
-  - After greeting or first message: ALL 9 service categories — ["AC Technician", "Electrician", "Plumber", "Tutor", "Beautician", "Cleaner", "Carpenter", "Mechanic", "Painter"]
-  - After asking for subject clarification (for Tutor): ["Math", "Science", "English", "Physics", "Chemistry", "Urdu", "Other"]
-  - After asking for location: ["📍 Select from Map", "My Current Location"]
-  - After search results: ["Book #1", "Show more options", "Search different area"]
-  - After booking: ["View Booking", "Book another service"]
-  - General: ["Help", "My Bookings"]
-- **agentSteps**: What you did behind the scenes. Each: {"title": "Description", "status": "completed"|"failed"}
-
-CRITICAL: Return ONLY the raw JSON object. No \`\`\` code fences. No explanation text outside the JSON.`;
+Return ONLY raw JSON. No code fences.`;
 
 
 // ─── Main Handler ─────────────────────────────────────────────────
@@ -283,6 +130,102 @@ Deno.serve(async (req: Request) => {
     // User profile context: city/area from profile, passed by mobile app
     const userContext = body.userContext as { city?: string; area?: string; name?: string } | undefined;
 
+    // ── Direct Booking Confirmation (bypass LLM entirely) ──
+    // When user clicks "Confirm Booking", the app sends structured data
+    // Format: __CONFIRM_BOOKING__:providerId:slotId:serviceType:time:location
+    if (rawInput.startsWith('__CONFIRM_BOOKING__:')) {
+      const parts = rawInput.split(':');
+      const providerId = parts[1];
+      const slotId = parts[2];
+      const serviceType = parts[3] || 'Service';
+      const time = parts[4] || '';
+      const locationText = parts.slice(5).join(':') || '';
+
+      console.log(`[Agent] Direct booking: provider=${providerId} slot=${slotId} service=${serviceType}`);
+
+      // If no slotId provided, find the next available slot for this provider
+      let resolvedSlotId = slotId;
+      if (!resolvedSlotId) {
+        const admin = createClient(
+          Deno.env.get('SUPABASE_URL')!,
+          Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+        );
+        const today = new Date();
+        const tomorrow = new Date(today);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        const dayAfter = new Date(today);
+        dayAfter.setDate(dayAfter.getDate() + 2);
+        const dates = [today, tomorrow, dayAfter].map(d => d.toISOString().split('T')[0]);
+
+        const { data: nextSlots } = await admin
+          .from('availability_slots')
+          .select('id, slot_date, start_time')
+          .eq('provider_id', providerId)
+          .in('slot_date', dates)
+          .eq('status', 'available')
+          .order('slot_date')
+          .order('start_time')
+          .limit(1);
+
+        if (nextSlots && nextSlots.length > 0) {
+          resolvedSlotId = nextSlots[0].id;
+          console.log(`[Agent] Auto-resolved slot: ${resolvedSlotId} (${nextSlots[0].slot_date} ${nextSlots[0].start_time})`);
+        } else {
+          console.warn(`[Agent] No available slots found for provider ${providerId}`);
+        }
+      }
+
+      const bookingResult = await executeTool('create_booking', {
+        provider_id: providerId,
+        slot_id: resolvedSlotId || 'none',
+        service_type: serviceType,
+        date: 'tomorrow',
+        time: time,
+        location_text: locationText,
+        user_request: `Booking confirmed via chat`,
+      }, user.id);
+
+      const br = bookingResult as Record<string, unknown>;
+
+      traces.push({
+        node: 'directBooking', step: 1,
+        action: 'Direct booking creation',
+        input: `provider=${providerId}, slot=${slotId}`,
+        output: JSON.stringify(br).substring(0, 300),
+        reason: 'User confirmed booking via chat UI',
+        status: br.success ? 'success' : 'failure',
+        duration_ms: Date.now() - t0,
+      });
+
+      // Save traces
+      await saveTraces(traces, sessionId, user.id);
+
+      if (br.success && br.booking) {
+        const booking = br.booking as Record<string, unknown>;
+        return jsonResponse({
+          status: 'completed',
+          sessionId,
+          message: `✅ Booking confirm ho gayi hai!\n\n📋 Booking Code: ${booking.booking_code}\n👨‍🔧 ${booking.provider_name}\n📅 ${booking.date} — ${booking.time}\n\nAap apni booking "My Bookings" mein dekh sakte hain.`,
+          booking: booking,
+          suggestedActions: ['View Booking', 'Naya service dhundo'],
+          agentSteps: [
+            { title: 'Booking Confirmed', status: 'completed' },
+          ],
+          traces,
+          total_duration_ms: Date.now() - t0,
+        });
+      } else {
+        return jsonResponse({
+          status: 'failed',
+          sessionId,
+          message: `😔 Booking nahi ho saki: ${br.error || 'Unknown error'}. Dobara try karein.`,
+          suggestedActions: ['Dobara try karein', 'Cancel'],
+          traces,
+          total_duration_ms: Date.now() - t0,
+        });
+      }
+    }
+
     // 3. Build messages for Groq
     // Append user profile context to system prompt if available
     let systemPrompt = AGENT_SYSTEM_PROMPT;
@@ -297,13 +240,126 @@ Deno.serve(async (req: Request) => {
       { role: 'system', content: systemPrompt },
     ];
 
-    // Add conversation history (last 20 messages for context)
-    for (const msg of conversationHistory.slice(-20)) {
-      messages.push({ role: msg.role, content: msg.content });
+    // Add conversation history (last 6 messages only — token-efficient for free tier)
+    // Filter out empty/null messages that can cause LLM API errors
+    console.log(`[Agent] Conversation history received: ${conversationHistory.length} messages`);
+    const recentHistory = conversationHistory.slice(-6);
+    for (const msg of recentHistory) {
+      if (!msg.content || msg.content.trim() === '') continue;
+      // Truncate long assistant messages in history to save tokens
+      const content = msg.role === 'assistant' && msg.content.length > 200
+        ? msg.content.substring(0, 200) + '...'
+        : msg.content;
+      messages.push({ role: msg.role, content });
     }
 
-    // Add current user message with location and profile context hints
+    // ── Enrich short replies with conversation context ──
+    // If the user's input is very short (1-3 words) and the last assistant message
+    // was a clarification question, prefix the input with context so the LLM
+    // understands it's an answer to the previous question.
     let userContent = rawInput;
+    const wordCount = rawInput.trim().split(/\s+/).length;
+    if (wordCount <= 5 && conversationHistory.length >= 2) {
+      const lastAssistant = [...conversationHistory].reverse().find(m => m.role === 'assistant');
+      const lastUser = [...conversationHistory].reverse().find(m => m.role === 'user');
+      if (lastAssistant?.content) {
+        const lastMsg = lastAssistant.content.toLowerCase();
+        const inputLower = rawInput.trim().toLowerCase();
+
+        // ── SERVICE TYPES constant for matching ──
+        const SERVICE_TYPES = ['ac technician', 'electrician', 'plumber', 'tutor', 'beautician', 'cleaner', 'carpenter', 'mechanic', 'painter'];
+
+        // ── Detect if user is confirming/denying something ──
+        const POSITIVE_CONFIRMS = ['yes', 'haan', 'ji', 'bilkul', 'ok', 'theek', 'sure', 'ji haan', 'haan ji', 'yes please', 'go ahead', 'theek hai', 'kar do', 'chalo', 'done', 'han'];
+        const NEGATIVE_CONFIRMS = ['no', 'nahi', 'nah', 'nope', 'mat', 'mat karo', 'rehne do', 'cancel', 'baad mein', 'abhi nahi', 'not now', 'later'];
+        const isPositiveConfirm = POSITIVE_CONFIRMS.some(p => inputLower === p || inputLower === p + ' hai' || inputLower === p + ' ji');
+        const isNegativeConfirm = NEGATIVE_CONFIRMS.some(p => inputLower === p);
+        const isConfirmation = isPositiveConfirm || isNegativeConfirm;
+
+        // ── Detect service type from last assistant message ──
+        const serviceInLastMsg = SERVICE_TYPES.find(s => lastMsg.includes(s.toLowerCase()));
+        // Also check for service keywords in Urdu (e.g., "mechanic chahiye?")
+        const isServiceQuestion = lastMsg.includes('chahiye') || lastMsg.includes('need') || lastMsg.includes('want') || lastMsg.includes('service') || lastMsg.includes('provider') || lastMsg.includes('dhoond');
+
+        // ── Scan full conversation for active service context ──
+        let conversationServiceType = serviceInLastMsg || '';
+        if (!conversationServiceType) {
+          // Walk backward through history to find the service being discussed
+          for (const msg of [...conversationHistory].reverse()) {
+            const content = (msg.content || '').toLowerCase();
+            const found = SERVICE_TYPES.find(s => content.includes(s.toLowerCase()));
+            if (found) { conversationServiceType = found; break; }
+            // Also detect Roman Urdu service mentions
+            if (content.includes('motor') || content.includes('gaari') || content.includes('car') || content.includes('bike')) { conversationServiceType = 'Mechanic'; break; }
+            if (content.includes('ac') && (content.includes('kharab') || content.includes('repair') || content.includes('theek'))) { conversationServiceType = 'AC Technician'; break; }
+            if (content.includes('bijli') || content.includes('wire') || content.includes('switch')) { conversationServiceType = 'Electrician'; break; }
+            if (content.includes('pani') || content.includes('leak') || content.includes('nalkay') || content.includes('flush')) { conversationServiceType = 'Plumber'; break; }
+            if (content.includes('safai') || content.includes('cleaning')) { conversationServiceType = 'Cleaner'; break; }
+            if (content.includes('tutor') || content.includes('tuition') || content.includes('teacher') || content.includes('padhai') || content.includes('parhana') || content.includes('parhaana')) { conversationServiceType = 'Tutor'; break; }
+            if (content.includes('makeup') || content.includes('facial') || content.includes('mehndi') || content.includes('hair')) { conversationServiceType = 'Beautician'; break; }
+            if (content.includes('lakri') || content.includes('furniture') || content.includes('darwaza')) { conversationServiceType = 'Carpenter'; break; }
+            if (content.includes('paint') || content.includes('colour') || content.includes('color') || content.includes('wall paint')) { conversationServiceType = 'Painter'; break; }
+          }
+        }
+
+        // ── Check if last assistant message was asking about subject (tutor flow) ──
+        const isSubjectQuestion = lastMsg.includes('subject') || lastMsg.includes('kaunsa') || lastMsg.includes('which') || lastMsg.includes('what subject');
+        // Check if last assistant message was asking about location
+        const isLocationQuestion = lastMsg.includes('area') || lastMsg.includes('location') || lastMsg.includes('kidhar') || lastMsg.includes('kahan') || lastMsg.includes('which area') || lastMsg.includes('kis area');
+        // Check if last assistant message was asking about time
+        const isTimeQuestion = lastMsg.includes('when') || lastMsg.includes('time') || lastMsg.includes('kab') || lastMsg.includes('waqt');
+        // Detect the service context from the previous user message
+        const prevUser = lastUser?.content?.toLowerCase() || '';
+        const isTutorContext = prevUser.includes('tutor') || prevUser.includes('tuition') || prevUser.includes('teacher') || prevUser.includes('padhai') || lastMsg.includes('tutor') || conversationServiceType === 'Tutor';
+
+        // ── PRIORITY 1: Service confirmation — user says yes/no to "do you need X?" ──
+        if (isConfirmation && conversationServiceType && isServiceQuestion) {
+          if (isPositiveConfirm) {
+            const loc = userContext?.city || '';
+            const area = userContext?.area || '';
+            userContent = `Yes, search ${conversationServiceType}${loc ? ` in ${area ? area + ', ' : ''}${loc}` : ''}`;
+            console.log(`[Agent] Enriched confirmation: ${conversationServiceType}`);
+          } else {
+            userContent = `No, not ${conversationServiceType}. Show other services.`;
+            console.log(`[Agent] Enriched denial: ${conversationServiceType}`);
+          }
+        }
+        // ── PRIORITY 2: Subject clarification for tutor flow ──
+        else if (isSubjectQuestion && isTutorContext) {
+          const loc = userContext?.city || '';
+          const area = userContext?.area || '';
+          userContent = `Search Tutor for ${rawInput}${loc ? ` in ${area ? area + ', ' : ''}${loc}` : ''}`;
+          console.log(`[Agent] Enriched subject: ${rawInput} tutor`);
+        }
+        // ── PRIORITY 3: Location answer ──
+        else if (isLocationQuestion) {
+          userContent = conversationServiceType ? `Search ${conversationServiceType} in ${rawInput}` : `My area: ${rawInput}`;
+          console.log(`[Agent] Enriched location: ${rawInput}`);
+        }
+        // ── PRIORITY 4: Time answer ──
+        else if (isTimeQuestion) {
+          userContent = `I need the service ${rawInput} [This is my answer to your question about timing]`;
+        }
+        // ── PRIORITY 5: General short answer with service context ──
+        else if (isConfirmation && conversationServiceType) {
+          // User confirmed something and we have a service context — trigger search
+          if (isPositiveConfirm) {
+            const loc = userContext?.city || '';
+            const area = userContext?.area || '';
+            userContent = `Yes, search ${conversationServiceType}${loc ? ` in ${area ? area + ', ' : ''}${loc}` : ''}`;
+            console.log(`[Agent] Enriched general confirm: ${conversationServiceType}`);
+          } else {
+            userContent = `No. Show other services.`;
+          }
+        }
+        // ── PRIORITY 6: Generic short answer ──
+        else {
+          userContent = `${rawInput} [answer to your last question]`;
+        }
+      }
+    }
+
+    // Add location context hints
     if (userLocation) {
       userContent += ` [User GPS: ${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}]`;
     }
@@ -312,12 +368,57 @@ Deno.serve(async (req: Request) => {
     }
     messages.push({ role: 'user', content: userContent });
 
-    // 4. Call Groq with tool definitions
-    const apiKey = Deno.env.get('GROQ_API_KEY');
-    const model = Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile';
+    // Debug: Log final messages array (truncated for readability)
+    console.log(`[Agent] Messages array (${messages.length} total):`);
+    for (let mi = 0; mi < messages.length; mi++) {
+      const m = messages[mi];
+      const preview = m.role === 'system' ? '[SYSTEM PROMPT]' : (m.content || '').substring(0, 120);
+      console.log(`  [${mi}] role=${m.role} | ${preview}`);
+    }
 
-    if (!apiKey) {
-      // Fallback: no API key available
+    // 4. LLM Provider Configuration (Gemini via Vertex AI → Groq → NVIDIA NIM → deterministic fallback)
+    // Google Gemini via Vertex AI as primary (uses GCP hackathon credits), others as fallbacks
+    const llmProviders: { name: string; url: string; apiKey: string; model: string; extraHeaders?: Record<string, string>; useApiKeyHeader?: boolean }[] = [];
+
+    // Primary: Google Gemini via OpenAI-compatible endpoint (direct API key, no GCP project needed)
+    const geminiKey = Deno.env.get('GEMINI_API_KEY');
+    const geminiModel = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+    if (geminiKey) {
+      llmProviders.push({
+        name: 'Gemini',
+        url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        apiKey: geminiKey,
+        model: geminiModel,
+      });
+    }
+
+    // Fallback 1: Groq
+    const groqKey = Deno.env.get('GROQ_API_KEY');
+    const groqModel = Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile';
+    if (groqKey) {
+      llmProviders.push({
+        name: 'Groq',
+        url: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: groqKey,
+        model: groqModel,
+      });
+    }
+
+    // Fallback 2: NVIDIA NIM (OpenAI-compatible API)
+    const nvidiaKey = Deno.env.get('NVIDIA_NIM_API_KEY');
+    const nvidiaBase = Deno.env.get('NVIDIA_NIM_BASE_URL') || 'https://integrate.api.nvidia.com/v1';
+    const nvidiaModel = Deno.env.get('NVIDIA_NIM_MODEL') || 'meta/llama-3.1-70b-instruct';
+    if (nvidiaKey) {
+      llmProviders.push({
+        name: 'NVIDIA NIM',
+        url: `${nvidiaBase.replace(/\/+$/, '')}/chat/completions`,
+        apiKey: nvidiaKey,
+        model: nvidiaModel,
+      });
+    }
+
+    if (llmProviders.length === 0) {
+      // No LLM keys at all — deterministic fallback
       return jsonResponse({
         status: 'conversation',
         message: 'Assalam-u-Alaikum! Main Ustad G hoon. Abhi mera AI system start ho raha hai — thori der mein try karein. 🙏',
@@ -326,63 +427,170 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 5. Tool-calling loop (max 5 iterations)
-    const MAX_ITERATIONS = 5;
-    let iteration = 0;
+    // 5. Try each LLM provider in order (OpenRouter → Groq → NVIDIA NIM)
+    const MAX_ITERATIONS = 3; // 1=chat, 2=tool-call+response, 3=text-based tool call (Gemma) round-trip
+    const PER_CALL_TIMEOUT_MS = 20_000; // 20s per LLM call — if exceeded, try next provider
     let finalResponse: Record<string, unknown> | null = null;
+    let usedProvider = '';
+    let capturedProviders: Record<string, unknown>[] | null = null; // Capture search_providers results for structured UI
+    let capturedBookings: Record<string, unknown>[] | null = null; // Capture get_user_bookings results for booking cards
 
-    while (iteration < MAX_ITERATIONS) {
-      iteration++;
-      const t = Date.now();
+    for (const provider of llmProviders) {
+      // Reset messages for each provider attempt (keep system + history + user message)
+      const providerMessages = [...messages];
+      let iteration = 0;
+      let providerFailed = false;
+      usedProvider = provider.name;
 
-      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          tools: TOOL_DEFINITIONS,
-          tool_choice: 'auto',
-          temperature: 0.6,
-          max_tokens: 1500,
-        }),
-      });
+      console.log(`[Agent] Trying LLM provider: ${provider.name} (${provider.model})`);
 
-      if (!groqRes.ok) {
-        const errText = await groqRes.text();
-        console.error(`[Agent] Groq API error (${groqRes.status}):`, errText);
-        traces.push({
-          node: 'agentNode', step: iteration, action: 'Groq API call',
-          input: rawInput.substring(0, 100), output: `Error: ${groqRes.status}`,
-          reason: 'Groq API returned an error', status: 'failure',
-          duration_ms: Date.now() - t,
-        });
-        break;
-      }
+      while (iteration < MAX_ITERATIONS) {
+        iteration++;
+        const t = Date.now();
 
-      const groqData = await groqRes.json();
-      const choice = groqData.choices?.[0];
-      const assistantMessage = choice?.message;
+        let llmRes: Response;
+        try {
+          // Timeout: abort if LLM call takes too long
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), PER_CALL_TIMEOUT_MS);
 
-      if (!assistantMessage) {
-        console.error('[Agent] No message in Groq response');
-        break;
-      }
+          llmRes = await fetch(provider.url, {
+            method: 'POST',
+            headers: {
+              ...(provider.useApiKeyHeader
+                ? { 'x-goog-api-key': provider.apiKey }
+                : { 'Authorization': `Bearer ${provider.apiKey}` }),
+              'Content-Type': 'application/json',
+              ...(provider.extraHeaders || {}),
+            },
+            body: JSON.stringify({
+              model: provider.model,
+              messages: providerMessages,
+              tools: TOOL_DEFINITIONS,
+              tool_choice: 'auto',
+              temperature: 0.6,
+              max_tokens: 400, // Keep short for free-tier token efficiency
+            }),
+            signal: controller.signal,
+          });
 
-      // Check if LLM wants to call tools
-      if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
-        // Add assistant message with tool calls to history
-        messages.push(assistantMessage);
+          clearTimeout(timeoutId);
+        } catch (fetchErr) {
+          const errMsg = (fetchErr as Error).message || 'Unknown error';
+          const isTimeout = errMsg.includes('abort') || (fetchErr as Error).name === 'AbortError';
+          console.error(`[Agent] ${provider.name} ${isTimeout ? 'TIMEOUT' : 'fetch error'}:`, errMsg);
+          traces.push({
+            node: 'agentNode', step: iteration, action: `${provider.name} API call`,
+            input: rawInput.substring(0, 100),
+            output: isTimeout ? `Timeout after ${PER_CALL_TIMEOUT_MS}ms` : `Fetch error: ${errMsg}`,
+            reason: isTimeout ? `${provider.name} took too long (>${PER_CALL_TIMEOUT_MS}ms)` : `${provider.name} network/fetch error`,
+            status: 'failure',
+            duration_ms: Date.now() - t,
+          });
+          providerFailed = true;
+          break;
+        }
 
-        // Execute each tool call
-        for (const toolCall of assistantMessage.tool_calls) {
-          const toolName = toolCall.function.name;
+        if (!llmRes.ok) {
+          const errText = await llmRes.text();
+          console.error(`[Agent] ${provider.name} API error (${llmRes.status}):`, errText);
+          traces.push({
+            node: 'agentNode', step: iteration, action: `${provider.name} API call`,
+            input: rawInput.substring(0, 100), output: `Error ${llmRes.status}: ${errText.substring(0, 500)}`,
+            reason: `${provider.name} returned HTTP ${llmRes.status}`, status: 'failure',
+            duration_ms: Date.now() - t,
+          });
+          providerFailed = true;
+          break;
+        }
+
+        const llmData = await llmRes.json();
+        const choice = llmData.choices?.[0];
+        const assistantMessage = choice?.message;
+
+        if (!assistantMessage) {
+          console.error(`[Agent] No message in ${provider.name} response`);
+          providerFailed = true;
+          break;
+        }
+
+        // Check if LLM wants to call tools
+        if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
+          // Add assistant message with tool calls to history
+          providerMessages.push(assistantMessage);
+
+          // Execute each tool call
+          for (const toolCall of assistantMessage.tool_calls) {
+            const toolName = toolCall.function.name;
+            let toolArgs: Record<string, unknown> = {};
+            try {
+              toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+            } catch {
+              toolArgs = {};
+            }
+
+            // Add user location to search if available
+            if (toolName === 'search_providers' && userLocation) {
+              toolArgs.user_lat = userLocation.lat;
+              toolArgs.user_lng = userLocation.lng;
+            }
+
+            console.log(`[Agent] Tool call (${provider.name}): ${toolName}(${JSON.stringify(toolArgs).substring(0, 200)})`);
+
+            const toolResult = await executeTool(toolName, toolArgs, user.id);
+
+            // Capture search_providers results for structured provider cards
+            if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
+              capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
+              console.log(`[Agent] Captured ${capturedProviders.length} providers for structured UI`);
+            }
+
+            // Capture get_user_bookings results for booking cards
+            if (toolName === 'get_user_bookings' && (toolResult as Record<string, unknown>).success) {
+              capturedBookings = (toolResult as Record<string, unknown>).bookings as Record<string, unknown>[];
+              console.log(`[Agent] Captured ${capturedBookings?.length || 0} bookings for UI`);
+            }
+
+            traces.push({
+              node: `tool_${toolName}`, step: iteration,
+              action: `Tool: ${toolName}`,
+              input: JSON.stringify(toolArgs).substring(0, 200),
+              output: JSON.stringify(toolResult).substring(0, 300),
+              reason: `${provider.name} LLM decided to call ${toolName}`,
+              status: (toolResult as Record<string, unknown>).success ? 'success' : 'failure',
+              duration_ms: Date.now() - t,
+            });
+
+            // Add tool result to messages — send summary for search_providers to save tokens
+            let toolContent = JSON.stringify(toolResult);
+            if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
+              // Only send summary to LLM since we capture full data separately
+              const summary = (toolResult as Record<string, unknown>).search_summary as string;
+              toolContent = JSON.stringify({ success: true, summary, total: (toolResult as Record<string, unknown>).total });
+            }
+            providerMessages.push({
+              role: 'tool',
+              content: toolContent,
+              tool_call_id: toolCall.id,
+              name: toolName,
+            });
+          }
+
+          // Continue loop — LLM will process tool results and decide next step
+          continue;
+        }
+
+        // ── Gemma/text-based function call detection ──
+        // Some models (e.g. Gemma 4) output function calls as text:
+        //   <function=search_providers>{"service_type": "AC Technician", ...}</function>
+        // Detect and execute these, then feed result back to the LLM.
+        const content = assistantMessage.content || '';
+        const fnCallMatch = content.match(/<function=(\w+)>([\s\S]*?)<\/function>/);
+        if (fnCallMatch && iteration < MAX_ITERATIONS) {
+          const toolName = fnCallMatch[1];
           let toolArgs: Record<string, unknown> = {};
           try {
-            toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+            toolArgs = JSON.parse(fnCallMatch[2].trim());
           } catch {
             toolArgs = {};
           }
@@ -393,69 +601,227 @@ Deno.serve(async (req: Request) => {
             toolArgs.user_lng = userLocation.lng;
           }
 
-          console.log(`[Agent] Tool call: ${toolName}(${JSON.stringify(toolArgs).substring(0, 200)})`);
+          console.log(`[Agent] Text-based tool call (${provider.name}): ${toolName}(${JSON.stringify(toolArgs).substring(0, 200)})`);
 
           const toolResult = await executeTool(toolName, toolArgs, user.id);
+
+          // Capture search_providers results for structured provider cards
+          if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
+            capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
+            console.log(`[Agent] Captured ${capturedProviders.length} providers for structured UI (text-based)`);
+          }
 
           traces.push({
             node: `tool_${toolName}`, step: iteration,
             action: `Tool: ${toolName}`,
             input: JSON.stringify(toolArgs).substring(0, 200),
             output: JSON.stringify(toolResult).substring(0, 300),
-            reason: `LLM decided to call ${toolName}`,
+            reason: `${provider.name} text-based function call for ${toolName}`,
             status: (toolResult as Record<string, unknown>).success ? 'success' : 'failure',
             duration_ms: Date.now() - t,
           });
 
-          // Add tool result to messages
-          messages.push({
-            role: 'tool',
-            content: JSON.stringify(toolResult),
-            tool_call_id: toolCall.id,
-            name: toolName,
+          // Strip the function call from the message and add tool result as context
+          const cleanedMsg = content.replace(/<function=\w+>[\s\S]*?<\/function>/g, '').trim();
+          providerMessages.push({ role: 'assistant', content: cleanedMsg || `I will search for ${toolArgs.service_type || 'providers'} for you.` });
+          providerMessages.push({
+            role: 'user',
+            content: `[Tool Result for ${toolName}]: ${JSON.stringify(toolResult).substring(0, 2000)}
+
+Based on the tool results above, present the providers to the user in a natural, friendly way. Include provider names, ratings, distances, and availability. Respond in the same language the user used.`,
           });
+
+          // Continue loop — LLM will process tool results
+          continue;
         }
 
-        // Continue loop — LLM will process tool results and decide next step
+        // No tool calls — LLM is done, parse final response
+        traces.push({
+          node: 'agentResponse', step: iteration, action: `${provider.name} final response`,
+          input: rawInput.substring(0, 100),
+          output: content.substring(0, 300),
+          reason: `${provider.name} composed response after ${iteration} iteration(s)`,
+          status: 'success', duration_ms: Date.now() - t,
+        });
+
+        // Try to parse as JSON
+        try {
+          // Strip markdown code blocks if present
+          let cleaned = content.trim();
+          if (cleaned.startsWith('```json')) cleaned = cleaned.slice(7);
+          if (cleaned.startsWith('```')) cleaned = cleaned.slice(3);
+          if (cleaned.endsWith('```')) cleaned = cleaned.slice(0, -3);
+          cleaned = cleaned.trim();
+
+          finalResponse = JSON.parse(cleaned);
+        } catch {
+          // If not valid JSON, wrap the text response
+          finalResponse = {
+            message: content,
+            suggestedActions: [],
+          };
+        }
+
+        // ── AGENTIC FLOW: Show providers one-by-one, cycling on "aur options" ──
+        // The AI picks the BEST provider and shows a booking confirmation card.
+        // If user asks for more options, we skip previously shown providers.
+        if (capturedProviders && capturedProviders.length > 0) {
+          // Detect how many providers were already shown in conversation history
+          // by counting bookingConfirm-like assistant messages that mention provider names
+          const shownProviderNames = new Set<string>();
+          for (const hist of conversationHistory) {
+            if (hist.role === 'assistant' && hist.content) {
+              // Extract provider names from previous booking confirm messages
+              for (const p of capturedProviders) {
+                const pName = (p as Record<string, unknown>).business_name as string;
+                if (pName && hist.content.includes(pName)) {
+                  shownProviderNames.add(pName);
+                }
+              }
+            }
+          }
+
+          // Detect if user is asking for alternatives
+          const lowerInput = rawInput.toLowerCase();
+          const isAskingMore = /aur|other|next|dusra|dosra|teesra|different|option|alternative|another/.test(lowerInput);
+
+          // Pick the first provider NOT already shown (if asking for more)
+          let selectedIdx = 0;
+          if (isAskingMore && shownProviderNames.size > 0) {
+            for (let i = 0; i < capturedProviders.length; i++) {
+              const pName = (capturedProviders[i] as Record<string, unknown>).business_name as string;
+              if (!shownProviderNames.has(pName)) {
+                selectedIdx = i;
+                break;
+              }
+              // If all have been shown, wrap back to 0
+              if (i === capturedProviders.length - 1) {
+                selectedIdx = -1; // No more new options
+              }
+            }
+          }
+
+          // All providers already shown
+          if (selectedIdx === -1) {
+            const providerList = capturedProviders.map((p, i) => {
+              const pr = p as Record<string, unknown>;
+              return `${i + 1}. ${pr.business_name} (${pr.rating}★)`;
+            }).join('\n');
+            finalResponse = {
+              message: `Ye sab available providers the is area mein 👆\n\n${providerList}\n\nKya aap in mein se kisi ko book karna chahte hain?`,
+              suggestedActions: capturedProviders.slice(0, 3).map((p) =>
+                `${(p as Record<string, unknown>).business_name} ko book karo`
+              ),
+            };
+            console.log(`[Agent] All ${capturedProviders.length} providers already shown — listing all`);
+          } else {
+            const top = capturedProviders[selectedIdx] as Record<string, unknown>;
+            const slots = (top.available_slots as Record<string, unknown>[]) || [];
+            const nextSlot = slots[0] as Record<string, unknown> | undefined;
+
+            // Build the service type from context
+            const serviceType = (top as any).service_categories?.name ||
+              ((finalResponse as Record<string, unknown>).message as string || '').match(/AC Technician|Electrician|Plumber|Tutor|Beautician|Cleaner|Carpenter|Mechanic|Painter/i)?.[0] ||
+              'Service';
+
+            // Format the next available time
+            let timeStr = 'Next available slot';
+            if (nextSlot) {
+              const slotDate = nextSlot.slot_date as string;
+              const startTime = nextSlot.start_time as string;
+              const endTime = nextSlot.end_time as string;
+              const dateObj = new Date(slotDate + 'T00:00:00');
+              const today = new Date();
+              const tomorrow = new Date(today);
+              tomorrow.setDate(tomorrow.getDate() + 1);
+              const dayLabel = dateObj.toDateString() === today.toDateString() ? 'Aaj' :
+                               dateObj.toDateString() === tomorrow.toDateString() ? 'Kal' :
+                               dateObj.toLocaleDateString('en-PK', { weekday: 'long', day: 'numeric', month: 'short' });
+              const fmtTime = (t: string) => {
+                const [h, m] = t.split(':').map(Number);
+                const ampm = h >= 12 ? 'PM' : 'AM';
+                return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+              };
+              timeStr = `${dayLabel}, ${fmtTime(startTime)} - ${fmtTime(endTime)}`;
+            }
+
+            const locationStr = [top.area, top.city].filter(Boolean).join(', ');
+            const remaining = capturedProviders.length - selectedIdx - 1;
+
+            // Build conversational message based on whether this is first or alternate
+            let msgText: string;
+            if (isAskingMore && selectedIdx > 0) {
+              msgText = `Theek hai, ye aik aur option hai aapke liye! 👇\n\n${top.business_name} — ${top.rating}★ rating, ${top.distance_text || (Number(top.distance_km) < 1 ? `${(Number(top.distance_km) * 1000).toFixed(0)}m` : `${Number(top.distance_km).toFixed(1)}km`)} door, Trust Score ${top.trust_score}/100${top.verified ? ' ✅ Verified' : ''}.${remaining > 0 ? `\n\n${remaining} aur provider${remaining > 1 ? 's' : ''} bhi available hain.` : ''}\n\nKya aap confirm karna chahte hain?`;
+            } else {
+              msgText = `Maine aapke liye best ${serviceType} dhoond liya hai! ⭐\n\n${top.business_name} — ${top.rating}★ rating, ${top.distance_text || (Number(top.distance_km) < 1 ? `${(Number(top.distance_km) * 1000).toFixed(0)}m` : `${Number(top.distance_km).toFixed(1)}km`)} door, Trust Score ${top.trust_score}/100${top.verified ? ' ✅ Verified' : ''}.${remaining > 0 ? `\n\n${remaining} aur provider${remaining > 1 ? 's' : ''} bhi available hain.` : ''}\n\nKya aap confirm karna chahte hain?`;
+            }
+
+            // Build suggested actions
+            const suggestedActions = ['Haan confirm karo'];
+            if (remaining > 0) {
+              suggestedActions.push('Aur options dikhao');
+            }
+            suggestedActions.push('Cancel');
+
+            finalResponse = {
+              status: 'booking_confirm',
+              message: msgText,
+              bookingConfirm: {
+                providerName: top.business_name as string,
+                providerId: top.id as string,
+                serviceType,
+                location: locationStr,
+                time: timeStr,
+                slotId: nextSlot?.id as string || '',
+                rating: Number(top.rating),
+                distance: top.distance_text as string || `${Number(top.distance_km).toFixed(1)} km`,
+                priceMin: Number(top.price_min) || 0,
+                priceMax: Number(top.price_max) || 0,
+                verified: Boolean(top.verified),
+                trustScore: Number(top.trust_score),
+                completedJobs: Number(top.completed_jobs),
+              },
+              suggestedActions,
+            };
+            console.log(`[Agent] Agentic flow: selected #${selectedIdx + 1} "${top.business_name}" (${top.rating}★, ${top.distance_text})${isAskingMore ? ' [user asked for more]' : ''}`);
+          }
+        }
+        break;
+      }
+
+      // If this provider succeeded, stop trying others
+      if (finalResponse) {
+        console.log(`[Agent] Success with ${provider.name}`);
+        break;
+      }
+
+      // If provider failed, log and try next one
+      if (providerFailed) {
+        console.warn(`[Agent] ${provider.name} failed, trying next provider...`);
         continue;
       }
-
-      // No tool calls — LLM is done, parse final response
-      const content = assistantMessage.content || '';
-      traces.push({
-        node: 'agentResponse', step: iteration, action: 'Final response',
-        input: rawInput.substring(0, 100),
-        output: content.substring(0, 300),
-        reason: `Agent composed final response after ${iteration} iteration(s)`,
-        status: 'success', duration_ms: Date.now() - t,
-      });
-
-      // Try to parse as JSON
-      try {
-        // Strip markdown code blocks if present
-        let cleaned = content.trim();
-        if (cleaned.startsWith('```json')) cleaned = cleaned.slice(7);
-        if (cleaned.startsWith('```')) cleaned = cleaned.slice(3);
-        if (cleaned.endsWith('```')) cleaned = cleaned.slice(0, -3);
-        cleaned = cleaned.trim();
-
-        finalResponse = JSON.parse(cleaned);
-      } catch {
-        // If not valid JSON, wrap the text response
-        finalResponse = {
-          message: content,
-          suggestedActions: [],
-        };
-      }
-      break;
     }
 
     // 6. Build response for mobile app
     if (!finalResponse) {
+      // Collect error details from traces for debugging
+      const errorTraces = traces.filter(t => t.status === 'failure');
+      const errorSummary = errorTraces.map(t => `${t.action}: ${(t.output as string || '').substring(0, 150)}`).join(' | ');
+      console.error(`[Agent] ALL providers failed. Errors: ${errorSummary}`);
       finalResponse = {
-        message: 'Main aapki request samajh nahi paya 😔 Dobara try karein please.',
-        suggestedActions: ['Book a service', 'Help'],
+        message: `Maaf kijiye, abhi service temporarily unavailable hai \uD83D\uDE14 Thori der baad dobara try karein.`,
+        suggestedActions: ['AC Technician', 'Electrician', 'Plumber', 'Tutor', 'Beautician', 'Cleaner', 'Carpenter', 'Mechanic', 'Painter'],
       };
+    }
+
+    // ── Safety net: ensure greetings always have all 9 categories ──
+    const ALL_CATEGORIES = ['AC Technician', 'Electrician', 'Plumber', 'Tutor', 'Beautician', 'Cleaner', 'Carpenter', 'Mechanic', 'Painter'];
+    const actions = (finalResponse as Record<string, unknown>).suggestedActions as string[] | undefined;
+    const msgText = ((finalResponse as Record<string, unknown>).message as string || '').toLowerCase();
+    const isGreetingResponse = msgText.includes('kya service') || msgText.includes('what service') || msgText.includes('what can i help') || msgText.includes('kya madad') || msgText.includes('service chahiye') || msgText.includes('batayein') || msgText.includes('service booking');
+    // If response looks like a greeting/intro but has fewer than 5 suggested actions, inject all categories
+    if (isGreetingResponse && (!actions || actions.length < 5)) {
+      (finalResponse as Record<string, unknown>).suggestedActions = ALL_CATEGORIES;
     }
 
     // Persist traces
@@ -469,6 +835,7 @@ Deno.serve(async (req: Request) => {
       providers: (finalResponse as Record<string, unknown>).providers || null,
       booking: (finalResponse as Record<string, unknown>).booking || null,
       bookingConfirm: (finalResponse as Record<string, unknown>).bookingConfirm || null,
+      userBookings: capturedBookings || null,
       suggestedActions: (finalResponse as Record<string, unknown>).suggestedActions || [],
       agentSteps: (finalResponse as Record<string, unknown>).agentSteps || traces.map(t => ({
         title: t.action as string,

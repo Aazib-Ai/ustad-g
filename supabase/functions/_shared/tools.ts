@@ -59,7 +59,7 @@ export async function toolSearchProviders(params: {
       service_categories!inner(name, slug)`)
     .eq('status', 'available')
     .eq('service_categories.name', serviceType)
-    .limit(10);
+    .limit(1); // Only fetch the best match — agentic flow auto-selects #1, saves tokens
 
   if (error || !providers?.length) {
     return {
@@ -88,10 +88,16 @@ export async function toolSearchProviders(params: {
   const distMap = Object.fromEntries(distances.map(d => [d.id, d]));
 
   // 4. Check available slots (today + tomorrow)
-  const today = new Date();
-  const tomorrow = new Date(today);
+  const now = new Date();
+  // Pakistan Standard Time = UTC+5
+  const pkNow = new Date(now.getTime() + (5 * 60 * 60 * 1000));
+  const currentHour = pkNow.getUTCHours();
+  const currentMinute = pkNow.getUTCMinutes();
+  const todayStr = fmtDate(now);
+  const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const dates = [fmtDate(today), fmtDate(tomorrow)];
+  const tomorrowStr = fmtDate(tomorrow);
+  const dates = [todayStr, tomorrowStr];
 
   const slotResults: Record<string, { id: string; start_time: string; end_time: string; slot_date: string }[]> = {};
   for (const p of providers) {
@@ -101,9 +107,20 @@ export async function toolSearchProviders(params: {
       .eq('provider_id', p.id as string)
       .in('slot_date', dates)
       .eq('status', 'available')
+      .order('slot_date')
       .order('start_time')
       .limit(5);
-    slotResults[p.id as string] = (slots || []) as { id: string; start_time: string; end_time: string; slot_date: string }[];
+
+    // Filter out past slots for today
+    const filtered = (slots || []).filter((s: any) => {
+      if (s.slot_date !== todayStr) return true; // tomorrow's slots are fine
+      // Parse start_time (HH:MM:SS or HH:MM)
+      const [h, m] = (s.start_time as string).split(':').map(Number);
+      // Only keep slots that start at least 1 hour from now
+      return (h > currentHour + 1) || (h === currentHour + 1 && m >= currentMinute);
+    });
+
+    slotResults[p.id as string] = filtered as { id: string; start_time: string; end_time: string; slot_date: string }[];
   }
 
   // 5. Deterministic ranking (AGENTS.md Section 10)

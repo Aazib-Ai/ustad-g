@@ -53,14 +53,18 @@ export interface RankedProviderResult {
 
 export interface BookingConfirmData {
   providerName: string;
+  providerId?: string;
   serviceType: string;
   location: string;
   time: string;
+  slotId?: string;
   rating: number;
   verified: boolean;
   priceMin?: number;
   priceMax?: number;
   distance?: string;
+  trustScore?: number;
+  completedJobs?: number;
 }
 
 export interface BookingSuccessData {
@@ -78,8 +82,23 @@ export interface AgentStepData {
   status: 'completed' | 'failed' | 'active' | 'pending';
 }
 
+export interface UserBookingData {
+  id: string;
+  booking_code: string;
+  service_category: string;
+  status: string;
+  booking_date: string;
+  start_time: string;
+  location_text: string;
+  providers?: {
+    business_name: string;
+    area: string;
+    rating: number;
+  };
+}
+
 export interface OrchestrationResult {
-  status: 'completed' | 'conversation' | 'failed';
+  status: 'completed' | 'conversation' | 'failed' | 'booking_confirm';
   sessionId?: string;
   /** LLM's natural language response — always present */
   message: string;
@@ -89,6 +108,8 @@ export interface OrchestrationResult {
   bookingConfirm?: BookingConfirmData;
   /** Booking success data — present when booking was created */
   booking?: BookingSuccessData;
+  /** User's booking history — present when get_user_bookings was called */
+  userBookings?: UserBookingData[];
   /** Quick reply suggestions */
   suggestedActions?: string[];
   /** Agent workflow steps for progress visualization */
@@ -117,9 +138,17 @@ export async function orchestrateRequest(
   userContext?: { city?: string; area?: string; name?: string },
 ): Promise<OrchestrationResult> {
   try {
-    const { data, error } = await supabase.functions.invoke('orchestrate-service-request', {
-      body: { rawInput, location, conversationHistory: conversationHistory || [], userContext },
-    });
+    // 45s client-side timeout — prevents UI from hanging if edge function is slow
+    const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
+      setTimeout(() => resolve({ data: null, error: new Error('Request timed out after 45 seconds') }), 45_000),
+    );
+
+    const { data, error } = await Promise.race([
+      supabase.functions.invoke('orchestrate-service-request', {
+        body: { rawInput, location, conversationHistory: conversationHistory || [], userContext },
+      }),
+      timeoutPromise,
+    ]);
 
     if (error) {
       console.warn('[AgentService] orchestrateRequest edge error:', error.message);

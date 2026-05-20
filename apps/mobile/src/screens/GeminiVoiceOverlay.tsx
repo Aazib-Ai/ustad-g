@@ -24,13 +24,17 @@ import {
   ScrollView,
   StatusBar,
   Text,
+  TextInput,
   View,
   ActivityIndicator,
+  Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import * as Location from 'expo-location';
+import { useKeepAwake } from 'expo-keep-awake';
 
 import { useGeminiLive } from '../hooks/useGeminiLive';
 import VoiceWaveform from '../components/ui/VoiceWaveform';
@@ -181,6 +185,9 @@ function AgentStepsPanel({ steps }: { steps: { id: string; title: string; status
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function GeminiVoiceOverlay() {
+  // Keep screen awake during the voice call
+  useKeepAwake();
+
   const router = useRouter();
   const params = useLocalSearchParams<{ initialText?: string }>();
 
@@ -205,28 +212,39 @@ export default function GeminiVoiceOverlay() {
   const [selectedProvider, setSelectedProvider] = useState<RankedProviderResult | null>(null);
   const [showBookingConfirm, setShowBookingConfirm] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const [textInput, setTextInput] = useState('');
   const scrollRef = useRef<ScrollView>(null);
+  const isAndroid = Platform.OS === 'android';
 
   // ── On mount: get location + connect ─────────────────────────────────────
 
+  const mountedRef = useRef(true);
+
   useEffect(() => {
+    mountedRef.current = true;
+
     (async () => {
       // Try to get GPS location for better provider search
       try {
         const { status: perm } = await Location.requestForegroundPermissionsAsync();
+        if (!mountedRef.current) return; // Guard: component unmounted during async
         if (perm === 'granted') {
           const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          if (!mountedRef.current) return;
           setUserLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude });
           await connect({ lat: loc.coords.latitude, lng: loc.coords.longitude });
         } else {
           await connect();
         }
       } catch {
-        await connect();
+        if (mountedRef.current) {
+          await connect();
+        }
       }
     })();
 
     return () => {
+      mountedRef.current = false;
       disconnect();
     };
   }, []);
@@ -249,13 +267,10 @@ export default function GeminiVoiceOverlay() {
     setSelectedProvider(provider);
     setShowBookingConfirm(true);
 
-    // Tell Gemini which provider was selected
+    // Tell Gemini which provider was selected (minimal — details are already in context)
     const slot = provider.available_slots?.[0];
-    const slotText = slot
-      ? ` kal ${slot.start_time.slice(0, 5)} baje`
-      : '';
     sendTextTurn(
-      `${provider.business_name} select kiya hai. Provider ID: ${provider.id}, Slot ID: ${slot?.id || ''}, Price range PKR ${provider.price_min}–${provider.price_max}, Distance: ${provider.distance_text}${slotText}.`
+      `${provider.business_name} select kiya. Book karo${slot ? ` kal ${slot.start_time.slice(0, 5)}` : ''}.`
     );
   }, [sendTextTurn]);
 
@@ -461,12 +476,90 @@ export default function GeminiVoiceOverlay() {
           {!isConnecting && transcriptLines.length === 0 && !errorMessage && (
             <View style={{ alignItems: 'center', paddingVertical: spacing.xl }}>
               <Text style={{ fontSize: 14, color: colors.textTertiary, fontWeight: '500', textAlign: 'center' }}>
-                Ustad G will greet you shortly...{'\n'}Speak naturally in Urdu or English 🎙️
+                Ustad G will greet you shortly...{'\n'}
+                Speak naturally in Urdu or English 🎙️
               </Text>
             </View>
           )}
 
+          {/* Quick suggestion chips (both platforms — tap to send as text) */}
+          {!isConnecting && !bookingSuccess && !providers && transcriptLines.length === 0 && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', paddingHorizontal: spacing.md, gap: 8, marginTop: 4 }}>
+              {['AC technician chahiye G-13', 'Plumber in F-10 kal subah', 'Electrician DHA'].map((chip) => (
+                <Pressable
+                  key={chip}
+                  onPress={() => sendTextTurn(chip)}
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: 20,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    borderWidth: 1,
+                    borderColor: '#E5E1D8',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, color: colors.textSecondary }}>💡 {chip}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
         </ScrollView>
+
+        {/* ── Text Input Bar (fallback — type if you prefer) ──────────── */}
+        {!isConnecting && status !== 'ended' && status !== 'error' && (
+          <View style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: spacing.md,
+            paddingVertical: 8,
+            borderTopWidth: 1,
+            borderTopColor: '#E5E1D8',
+            backgroundColor: '#FFFFFF',
+          }}>
+            <TextInput
+              value={textInput}
+              onChangeText={setTextInput}
+              placeholder="Type your request... e.g. AC technician G-13"
+              placeholderTextColor={colors.textTertiary}
+              style={{
+                flex: 1,
+                height: 44,
+                backgroundColor: '#F7F4EC',
+                borderRadius: 22,
+                paddingHorizontal: 16,
+                fontSize: 14,
+                color: colors.textPrimary,
+                marginRight: 8,
+              }}
+              returnKeyType="send"
+              onSubmitEditing={() => {
+                if (textInput.trim()) {
+                  sendTextTurn(textInput.trim());
+                  setTextInput('');
+                }
+              }}
+            />
+            <Pressable
+              onPress={() => {
+                if (textInput.trim()) {
+                  sendTextTurn(textInput.trim());
+                  setTextInput('');
+                }
+              }}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: textInput.trim() ? colors.primary : '#E5E1D8',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Feather name="send" size={18} color={textInput.trim() ? '#FFFFFF' : colors.textTertiary} />
+            </Pressable>
+          </View>
+        )}
 
         {/* ── Bottom Control Bar ───────────────────────────────────────── */}
         <View style={styles.controlBar}>

@@ -6,14 +6,21 @@
  *
  * Handles:
  *  - Session lifecycle (connect / disconnect)
- *  - Mic audio capture via expo-av
- *  - Real-time audio playback
+ *  - REAL mic audio capture & streaming via PcmRecorder
+ *  - Audio playback via AudioPlayer (proper WAV wrapping)
  *  - UI state: providers, bookingConfirm, bookingSuccess, agentSteps, transcript
+ *
+ * FIXED: Previously mic audio was recorded for visual metering only.
+ * Now audio is actually captured as PCM chunks, base64-encoded, and streamed
+ * to Gemini Live API via WebSocket using sendAudioChunk().
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Audio } from 'expo-av';
+import { Platform } from 'react-native';
 import { createGeminiLiveSession, GeminiLiveSession } from '../services/geminiLive';
+import { PcmRecorder } from '../services/pcmRecorder';
+import { AudioPlayer } from '../services/audioPlayer';
 import type {
   GeminiLiveStatus,
   TranscriptLine,
@@ -69,32 +76,38 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const sessionRef = useRef<GeminiLiveSession | null>(null);
-  const recordingRef = useRef<Audio.Recording | null>(null);
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const audioLevelTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recorderRef = useRef<PcmRecorder | null>(null);
+  const playerRef = useRef<AudioPlayer | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
+  const isMutedRef = useRef(false); // Track mute state in ref for recorder callback
 
   const isGeminiSpeaking = status === 'gemini_speaking';
   const isUserSpeaking = status === 'user_speaking';
 
-  // ── Animate audio levels (random sim when speaking, idle when not) ────────
+  // Keep muted ref in sync
   useEffect(() => {
-    if (audioLevelTimerRef.current) clearInterval(audioLevelTimerRef.current);
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
-    if (isGeminiSpeaking || isUserSpeaking) {
-      audioLevelTimerRef.current = setInterval(() => {
-        setAudioLevels(Array.from({ length: 20 }, () => {
-          const base = isGeminiSpeaking ? 0.4 : 0.3;
-          return Math.max(0.05, Math.min(1, base + (Math.random() - 0.5) * 0.7));
-        }));
-      }, 80);
-    } else {
+  // ── Animate audio levels when Gemini is speaking ──────────────────────────
+  // (User speaking levels come from real mic metering via PcmRecorder)
+  useEffect(() => {
+    if (!isGeminiSpeaking) return;
+
+    const timer = setInterval(() => {
+      setAudioLevels(Array.from({ length: 20 }, () => {
+        return Math.max(0.05, Math.min(1, 0.4 + (Math.random() - 0.5) * 0.7));
+      }));
+    }, 80);
+
+    return () => clearInterval(timer);
+  }, [isGeminiSpeaking]);
+
+  // Reset levels when idle
+  useEffect(() => {
+    if (!isGeminiSpeaking && !isUserSpeaking) {
       setAudioLevels(Array(20).fill(0.08));
     }
-
-    return () => {
-      if (audioLevelTimerRef.current) clearInterval(audioLevelTimerRef.current);
-    };
   }, [isGeminiSpeaking, isUserSpeaking]);
 
   // ── Handle session events ─────────────────────────────────────────────────
@@ -102,6 +115,7 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   const handleEvent = useCallback((event: GeminiLiveEvent) => {
     switch (event.type) {
       case 'status':
+        console.log('[useGeminiLive] 🟢 Status changed:', event.payload);
         setStatus(event.payload as GeminiLiveStatus);
         break;
 
@@ -118,9 +132,24 @@ export function useGeminiLive(): UseGeminiLiveReturn {
         break;
       }
 
-      case 'audio':
-        _playAudioChunk(event.payload as ArrayBuffer);
+      case 'audio': {
+        // Play Gemini's audio response through the speaker
+        const audioBuffer = event.payload as ArrayBuffer;
+        if (playerRef.current) {
+          // Pause mic recording on first audio chunk to prevent feedback
+          _pauseRecordingForPlayback();
+          playerRef.current.enqueue(audioBuffer);
+        }
         break;
+      }
+
+      case 'audioFlush' as any: {
+        // Gemini finished speaking — flush any buffered audio
+        if (playerRef.current) {
+          playerRef.current.flush();
+        }
+        break;
+      }
 
       case 'providers':
         setProviders(event.payload as RankedProviderResult[]);
@@ -142,85 +171,75 @@ export function useGeminiLive(): UseGeminiLiveReturn {
     }
   }, []);
 
-  // ── Audio playback ────────────────────────────────────────────────────────
+  // ── Audio playback management ─────────────────────────────────────────────
 
-  const _playAudioChunk = async (buffer: ArrayBuffer) => {
-    try {
-      // Convert ArrayBuffer to base64 for expo-av
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      bytes.forEach((b) => (binary += String.fromCharCode(b)));
-      const base64 = btoa(binary);
-
-      // Unload previous sound
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync().catch(() => {});
-        soundRef.current = null;
+  /**
+   * Pause mic recording while Gemini's audio plays back,
+   * to prevent echo/feedback. Resume when playback finishes.
+   */
+  const _pauseRecordingForPlayback = useCallback(async () => {
+    // On iOS, we need to switch audio mode to allow playback
+    // Recording and playback can conflict on iOS
+    if (Platform.OS === 'ios' && recorderRef.current) {
+      try {
+        await recorderRef.current.stop();
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: false,
+          playsInSilentModeIOS: true,
+        });
+      } catch {
+        // Non-critical
       }
-
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: `data:audio/pcm;base64,${base64}` },
-        { shouldPlay: true, volume: 1.0 },
-      );
-      soundRef.current = sound;
-    } catch {
-      // Audio playback errors are non-fatal in voice UI
     }
-  };
+  }, []);
 
-  // ── Mic recording ─────────────────────────────────────────────────────────
+  const _resumeRecordingAfterPlayback = useCallback(async () => {
+    if (Platform.OS === 'ios' && sessionRef.current && !isMutedRef.current) {
+      try {
+        await _startMicStream();
+      } catch {
+        // Non-critical
+      }
+    }
+  }, []);
 
+  // ── Mic recording & streaming ─────────────────────────────────────────────
+
+  /**
+   * Start the PcmRecorder which captures mic audio in ~250ms chunks
+   * and sends each chunk as base64 PCM to Gemini via WebSocket.
+   */
   const _startMicStream = async () => {
     try {
-      const { status: perm } = await Audio.requestPermissionsAsync();
-      if (perm !== 'granted') throw new Error('Microphone permission required');
+      // Stop any existing recorder
+      if (recorderRef.current) {
+        await recorderRef.current.stop();
+      }
 
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: false,
-      });
-
-      const { recording } = await Audio.Recording.createAsync({
-        android: {
-          extension: '.wav',
-          outputFormat: 2, // MPEG_4
-          audioEncoder: 3, // AAC
-          sampleRate: 16000,
-          numberOfChannels: 1,
-          bitRate: 128000,
+      const recorder = new PcmRecorder({
+        onChunk: (base64Audio: string, mimeType: string) => {
+          // Send audio chunk to Gemini Live API with correct MIME type
+          if (!isMutedRef.current && sessionRef.current) {
+            sessionRef.current.sendAudioChunk(base64Audio, mimeType);
+          } else {
+            console.log(`[useGeminiLive] 🔇 Chunk dropped: muted=${isMutedRef.current} session=${!!sessionRef.current}`);
+          }
         },
-        ios: {
-          extension: '.wav',
-          outputFormat: 'lpcm' as any,
-          audioQuality: 127,
-          sampleRate: 16000,
-          numberOfChannels: 1,
-          bitRate: 128000,
-          linearPCMBitDepth: 16,
-          linearPCMIsBigEndian: false,
-          linearPCMIsFloat: false,
+        onMeterLevel: (level: number) => {
+          // Update waveform with real mic levels
+          if (!isMutedRef.current) {
+            setAudioLevels(Array.from({ length: 20 }, (_, i) => {
+              const wave = Math.sin((i / 20) * Math.PI);
+              return Math.max(0.05, level * wave + Math.random() * 0.08);
+            }));
+          }
         },
-        web: {},
+        chunkIntervalMs: 250,
       });
 
-      // Stream chunks every 250ms
-      recording.setOnRecordingStatusUpdate(async (recStatus) => {
-        if (!recStatus.isRecording || !sessionRef.current) return;
-        // Note: expo-av doesn't natively support real-time chunk streaming.
-        // In production, use a native module for PCM streaming.
-        // For demo: we use the recording status to update visual levels only.
-        if (recStatus.metering != null) {
-          const normalized = Math.max(0, Math.min(1, (recStatus.metering + 60) / 60));
-          setAudioLevels(Array.from({ length: 20 }, (_, i) => {
-            const wave = Math.sin((i / 20) * Math.PI);
-            return Math.max(0.05, normalized * wave + Math.random() * 0.1);
-          }));
-        }
-      });
-
-      recording.setProgressUpdateInterval(100);
-      recordingRef.current = recording;
+      await recorder.start();
+      recorderRef.current = recorder;
+      console.log('[useGeminiLive] Mic streaming started — audio chunks being sent to Gemini');
     } catch (e) {
       console.warn('[useGeminiLive] Mic start error:', e);
       setErrorMessage((e as Error).message);
@@ -228,13 +247,13 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   };
 
   const _stopMicStream = async () => {
-    if (!recordingRef.current) return;
-    try {
-      await recordingRef.current.stopAndUnloadAsync();
-      recordingRef.current = null;
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-    } catch {
-      // Ignore stop errors
+    if (recorderRef.current) {
+      try {
+        await recorderRef.current.stop();
+        recorderRef.current = null;
+      } catch {
+        // Ignore stop errors
+      }
     }
   };
 
@@ -248,6 +267,23 @@ export function useGeminiLive(): UseGeminiLiveReturn {
     setTranscriptLines([]);
     setErrorMessage(null);
 
+    // Create the audio player for Gemini responses
+    const player = new AudioPlayer({
+      sampleRate: 24000, // Gemini outputs 24kHz audio
+      onPlaybackStart: () => {
+        // Playback started
+      },
+      onPlaybackEnd: () => {
+        // All queued audio finished — resume mic recording
+        _resumeRecordingAfterPlayback();
+      },
+    });
+    playerRef.current = player;
+
+    // Configure audio mode for playback (required on Android especially)
+    await player.configure();
+    console.log('[useGeminiLive] 🔊 AudioPlayer configured for playback');
+
     const session = createGeminiLiveSession();
     sessionRef.current = session;
 
@@ -255,20 +291,49 @@ export function useGeminiLive(): UseGeminiLiveReturn {
     unsubRef.current = session.on(handleEvent);
 
     try {
+      console.log('[useGeminiLive] 🚀 Calling session.connect()...');
       await session.connect(userLocation);
-      // Start mic after connected
-      await _startMicStream();
+      console.log('[useGeminiLive] ✅ Session connected');
+
+      // Delay mic start so Gemini has time to generate its greeting.
+      // Both platforms can send raw PCM when native module is available:
+      //   iOS: expo-av WAV recording → strip header → raw PCM
+      //   Android: react-native-live-audio-stream → raw PCM directly
+      // Falls back to text-only when native module isn't available (Expo Go).
+      setTimeout(async () => {
+        try {
+          console.log(`[useGeminiLive] 🎤 Starting mic stream (${Platform.OS})...`);
+          await _startMicStream();
+          console.log('[useGeminiLive] ✅ Mic stream started — voice input active');
+        } catch (e) {
+          const msg = (e as Error).message;
+          console.warn('[useGeminiLive] ⚠️ Mic start failed:', msg);
+          // Don't show as error — just inform user they can type
+          if (msg.includes('development build') || msg.includes('init')) {
+            setTranscriptLines(prev => [...prev, {
+              role: 'system' as any,
+              text: '🎤 Voice input not available in Expo Go. Type your request below!',
+              timestamp: new Date(),
+            }]);
+          }
+        }
+      }, 2000);
     } catch (e) {
+      console.error('[useGeminiLive] ❌ Connect error:', (e as Error).message);
       setErrorMessage((e as Error).message);
     }
-  }, [handleEvent]);
+  }, [handleEvent, _resumeRecordingAfterPlayback]);
 
   const disconnect = useCallback(() => {
     _stopMicStream();
 
+    if (playerRef.current) {
+      playerRef.current.stop();
+      playerRef.current = null;
+    }
+
     if (unsubRef.current) { unsubRef.current(); unsubRef.current = null; }
     if (sessionRef.current) { sessionRef.current.disconnect(); sessionRef.current = null; }
-    if (soundRef.current) { soundRef.current.unloadAsync().catch(() => {}); soundRef.current = null; }
 
     setStatus('ended');
   }, []);
@@ -276,7 +341,13 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   const toggleMute = useCallback(() => {
     const next = !isMuted;
     setIsMuted(next);
+    isMutedRef.current = next;
     sessionRef.current?.setMuted(next);
+
+    if (next) {
+      // Muted — stop sending audio but keep recorder alive for quick unmute
+      setAudioLevels(Array(20).fill(0.08));
+    }
   }, [isMuted]);
 
   const sendTextTurn = useCallback((text: string) => {
@@ -290,7 +361,13 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      disconnect();
+      _stopMicStream();
+      if (playerRef.current) {
+        playerRef.current.stop();
+        playerRef.current = null;
+      }
+      if (unsubRef.current) { unsubRef.current(); unsubRef.current = null; }
+      if (sessionRef.current) { sessionRef.current.disconnect(); sessionRef.current = null; }
     };
   }, []);
 
