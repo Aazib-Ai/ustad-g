@@ -32,6 +32,16 @@ const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — the trusted AI service assist
 - You speak with warmth but also authority — people trust your recommendations
 - Use emoji naturally but don't overdo it (1-2 per message max)
 
+## CRITICAL: Conversation Context & Clarification Handling
+Always look at the FULL conversation history before responding. If the previous assistant message asked a clarifying question (e.g., "what subject?", "which area?", "what time?"), treat the user's short reply as the ANSWER to that question — do NOT treat it as a standalone new request.
+
+Examples of clarification responses:
+- Previous: "What subject do you need help with?" → User: "Math" → This means: Tutor for Math subject. Combine with earlier intent (Tutor) and proceed.
+- Previous: "Which area are you in?" → User: "G-13" → Use G-13 as location. Proceed to search.
+- Previous: "When do you need the service?" → User: "Tomorrow morning" → Use as time. Proceed.
+
+NEVER respond with "I didn't understand" when the user is simply answering your own clarification question.
+
 ## Language Rules — CRITICAL
 You MUST mirror the user's language. This is non-negotiable.
 
@@ -135,10 +145,11 @@ Example: "AC kharab hai G-13 mein" → call search_providers(service_type: "AC T
 Example: "Plumber chahiye" → "Zaroor! Kis area mein chahiye aapko plumber?"
 
 ### Step 2: Show provider results
-→ Present top 2-3 naturally, highlight the #1 recommendation
-→ Mention: name, rating, distance, trust score, price range, availability
+→ Present ALL providers returned (up to 5), highlight the #1 recommendation
+→ Mention for each: name, rating, distance, trust score, price range, availability
 → In Roman Urdu: "Sabse behtareen option hai [name] — [rating]★, [distance] door, trust score [score]/100. Available hai [time] ko."
 → In English: "Your best match is [name] — rated [rating]★, [distance] away, trust score [score]/100. Available at [time]."
+→ Set the providers field in your JSON response to the FULL array from search_providers — do NOT truncate to 3.
 
 ### Step 3: User selects a provider
 → Show a confirmation summary with all details
@@ -189,11 +200,13 @@ Your final response MUST be a valid JSON object. No markdown, no code blocks, ju
 - **providers**: Set to the full provider array from search_providers tool result ONLY when you just searched. Otherwise null.
 - **booking**: Set to the booking object from create_booking tool result ONLY when you just created a booking. Otherwise null.
 - **bookingConfirm**: Set when asking user to confirm a booking before creating it. Format: {"providerName": "...", "serviceType": "...", "location": "...", "time": "...", "rating": 4.9, "verified": true, "priceMin": 500, "priceMax": 2000, "distance": "0.6 km"}
-- **suggestedActions**: 2-4 quick reply buttons. ALWAYS provide these. Make them contextual:
-  - After greeting: service categories like "AC Technician", "Plumber", "Electrician"
-  - After search: "Book #1", "Show more options", "Search different area"
-  - After booking: "View Booking", "Book another service"
-  - General: "Help", "My Bookings"
+- **suggestedActions**: Quick reply buttons. ALWAYS provide these. Make them contextual:
+  - After greeting or first message: ALL 9 service categories — ["AC Technician", "Electrician", "Plumber", "Tutor", "Beautician", "Cleaner", "Carpenter", "Mechanic", "Painter"]
+  - After asking for subject clarification (for Tutor): ["Math", "Science", "English", "Physics", "Chemistry", "Urdu", "Other"]
+  - After asking for location: ["📍 Select from Map", "My Current Location"]
+  - After search results: ["Book #1", "Show more options", "Search different area"]
+  - After booking: ["View Booking", "Book another service"]
+  - General: ["Help", "My Bookings"]
 - **agentSteps**: What you did behind the scenes. Each: {"title": "Description", "status": "completed"|"failed"}
 
 CRITICAL: Return ONLY the raw JSON object. No \`\`\` code fences. No explanation text outside the JSON.`;
@@ -219,16 +232,69 @@ Deno.serve(async (req: Request) => {
 
     // 2. Parse body
     const body = await req.json();
+
+    // ── Voice Tool Execution Mode ─────────────────────────────────────────
+    // When Gemini Live (client-side WebSocket) calls a function, the mobile app
+    // POSTs here with source: 'voice' to execute the tool server-side securely.
+    // This reuses all of tools.ts without any LLM call or Groq cost.
+    if (body.source === 'voice') {
+      const { toolName, toolArgs = {}, location } = body as {
+        toolName: string;
+        toolArgs: Record<string, unknown>;
+        location?: { lat: number; lng: number };
+      };
+
+      if (!toolName) return errorResponse('toolName required for voice mode', 400, 'INVALID_INPUT');
+
+      // Inject GPS into search if available
+      if (toolName === 'search_providers' && location) {
+        toolArgs.user_lat = location.lat;
+        toolArgs.user_lng = location.lng;
+      }
+
+      const t0 = Date.now();
+      const result = await executeTool(toolName, toolArgs, user.id);
+
+      // Persist a lightweight trace for voice tool calls
+      await persistTraces(
+        [{
+          node: `voice_tool_${toolName}`,
+          step: 1,
+          action: `Voice Tool: ${toolName}`,
+          input: JSON.stringify(toolArgs).substring(0, 200),
+          output: JSON.stringify(result).substring(0, 300),
+          reason: `Gemini Live function call: ${toolName}`,
+          status: (result as Record<string, unknown>).success ? 'success' : 'failure',
+          duration_ms: Date.now() - t0,
+        }],
+        crypto.randomUUID(),
+        user.id,
+      );
+
+      return jsonResponse({ toolName, result, duration_ms: Date.now() - t0 });
+    }
+    // ── End Voice Tool Execution Mode ─────────────────────────────────────
     const rawInput = (body.rawInput || '').trim();
     if (!rawInput || rawInput.length > 500) {
       return errorResponse('Input required (max 500 chars)', 400, 'INVALID_INPUT');
     }
     const userLocation = body.location as { lat: number; lng: number } | undefined;
     const conversationHistory = (body.conversationHistory || []) as { role: string; content: string }[];
+    // User profile context: city/area from profile, passed by mobile app
+    const userContext = body.userContext as { city?: string; area?: string; name?: string } | undefined;
 
     // 3. Build messages for Groq
+    // Append user profile context to system prompt if available
+    let systemPrompt = AGENT_SYSTEM_PROMPT;
+    if (userContext?.city || userContext?.area) {
+      const profileCity = userContext.city || '';
+      const profileArea = userContext.area || '';
+      const locationNote = [profileArea, profileCity].filter(Boolean).join(', ');
+      systemPrompt += `\n\n## User Profile Context\nThe user's registered city is "${profileCity}"${profileArea ? ` and area is "${profileArea}"` : ''}. If the user asks for a service without specifying a location, use "${locationNote}" as the default search location. Pass city="${profileCity}"${profileArea ? ` and area="${profileArea}"` : ''} to search_providers unless the user specifies otherwise.`;
+    }
+
     const messages: { role: string; content: string; tool_call_id?: string; name?: string }[] = [
-      { role: 'system', content: AGENT_SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
     ];
 
     // Add conversation history (last 20 messages for context)
@@ -236,11 +302,13 @@ Deno.serve(async (req: Request) => {
       messages.push({ role: msg.role, content: msg.content });
     }
 
-    // Add current user message
-    // If user provided location, add it as context
+    // Add current user message with location and profile context hints
     let userContent = rawInput;
     if (userLocation) {
       userContent += ` [User GPS: ${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}]`;
+    }
+    if (userContext?.city && !userLocation) {
+      userContent += ` [User profile location: ${[userContext.area, userContext.city].filter(Boolean).join(', ')}]`;
     }
     messages.push({ role: 'user', content: userContent });
 

@@ -114,10 +114,11 @@ export async function orchestrateRequest(
   rawInput: string,
   location?: { lat: number; lng: number },
   conversationHistory?: ConversationMessage[],
+  userContext?: { city?: string; area?: string; name?: string },
 ): Promise<OrchestrationResult> {
   try {
     const { data, error } = await supabase.functions.invoke('orchestrate-service-request', {
-      body: { rawInput, location, conversationHistory: conversationHistory || [] },
+      body: { rawInput, location, conversationHistory: conversationHistory || [], userContext },
     });
 
     if (error) {

@@ -154,6 +154,16 @@ export default function RootLayout() {
             options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
           />
           <Stack.Screen
+            name="gemini-voice"
+            options={{
+              presentation: 'fullScreenModal',
+              animation: 'slide_from_bottom',
+              headerShown: false,
+              gestureEnabled: true,
+              gestureDirection: 'vertical',
+            }}
+          />
+          <Stack.Screen
             name="provider-portal"
             options={{ animation: 'slide_from_right' }}
           />

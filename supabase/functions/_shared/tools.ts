@@ -46,7 +46,7 @@ export async function toolSearchProviders(params: {
 }> {
   const admin = getAdmin();
   const serviceType = params.service_type;
-  const city = params.city || 'Islamabad';
+  const city = params.city || 'Pakistan';
   const area = params.area || '';
 
   // 1. Query providers

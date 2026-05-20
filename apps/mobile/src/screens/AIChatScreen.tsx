@@ -25,9 +25,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
 import { orchestrateRequest } from '../services/agent';
-import { transcribeAudio } from '../services/speech';
 import type { ConversationMessage, RankedProviderResult } from '../services/agent';
 import { supabase } from '../lib/supabase';
 import { colors, shadows } from '../theme';
@@ -87,13 +85,16 @@ type FeatherIcon = React.ComponentProps<typeof Feather>['name'];
 // Dynamic categories from DB — for quick chips only
 const PARSER_CATEGORIES = [
   'AC Technician', 'Plumber', 'Electrician', 'Cleaner',
-  'Mechanic', 'Carpenter', 'Painter', 'Tutor',
+  'Mechanic', 'Carpenter', 'Painter', 'Tutor', 'Beautician',
 ];
 
 const CATEGORY_EMOJI: Record<string, string> = {
   'AC Technician': '❄️', 'Plumber': '🔧', 'Electrician': '⚡',
   'Cleaner': '🧹', 'Mechanic': '🔩', 'Carpenter': '🪵',
-  'Painter': '🎨', 'Tutor': '📚',
+  'Painter': '🎨', 'Tutor': '📚', 'Beautician': '💄',
+  // Subject clarifications (returned after asking "what subject?")
+  'Math': '📐', 'Science': '🔬', 'English': '📖', 'Physics': '⚛️',
+  'Chemistry': '🧪', 'Urdu': '📜', 'Other': '📝',
 };
 
 const DEFAULT_QUICK_CHIPS: { label: string; icon: FeatherIcon; query: string }[] = [
@@ -266,11 +267,8 @@ export default function AIChatScreen() {
     fetchCategories();
   }, []);
 
-  const [isRecording, setIsRecording] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'recording' | 'processing'>('idle');
-  const [recordingSecs, setRecordingSecs] = useState(0);
-  const recordingRef = useRef<Audio.Recording | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Voice overlay: navigates to /gemini-voice full-screen modal
+  const isRecording = false; // kept for placeholder in input bar style
   const [showMapPicker, setShowMapPicker] = useState(false);
 
   // Build conversation history for context
@@ -404,7 +402,13 @@ export default function AIChatScreen() {
 
     try {
       // ── Send to server LLM agent ──
-      const result = await orchestrateRequest(text, userLocation, getHistory());
+      const { profile } = useAuthStore.getState();
+      const userContext = profile ? {
+        city: profile.city || undefined,
+        area: profile.area || undefined,
+        name: profile.full_name || undefined,
+      } : undefined;
+      const result = await orchestrateRequest(text, userLocation, getHistory(), userContext);
 
       // Clear step timers
       stepTimers.forEach(t => clearTimeout(t));
@@ -500,54 +504,10 @@ export default function AIChatScreen() {
     }
   };
 
-  // ── Voice ─────────────────────────────────────────────────────
-  const startRecording = async () => {
-    try {
-      const { status } = await Audio.requestPermissionsAsync();
-      if (status !== 'granted') { alert('Microphone permission required.'); return; }
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      const { recording } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-      recordingRef.current = recording;
-      setIsRecording(true); setVoiceStatus('recording'); setRecordingSecs(0);
-      timerRef.current = setInterval(() => setRecordingSecs((s) => s + 1), 1000);
-    } catch { alert('Could not start recording.'); }
+  // ── Voice Call — opens Gemini Live overlay ───────────────────────────────
+  const openVoiceCall = () => {
+    router.push({ pathname: '/gemini-voice' } as any);
   };
-
-  const stopRecording = async () => {
-    if (!recordingRef.current) return;
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-    setIsRecording(false); setVoiceStatus('processing');
-    try {
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-
-      if (!uri) {
-        setVoiceStatus('idle'); setRecordingSecs(0);
-        return;
-      }
-
-      const result = await transcribeAudio(uri);
-      setVoiceStatus('idle'); setRecordingSecs(0);
-
-      if (result.error || !result.transcript) {
-        setMessages(prev => [...prev, {
-          id: Date.now().toString(), role: 'assistant',
-          text: `Voice transcription failed: ${result.error || 'No speech detected'}. Please try again or type your request.`,
-          timestamp: new Date(),
-        }]);
-        return;
-      }
-
-      handleSend(result.transcript);
-    } catch (e: any) {
-      setVoiceStatus('idle'); setRecordingSecs(0);
-    }
-  };
-
-  const fmt = (s: number) =>
-    `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
 
   const formatTime = (d: Date) =>
     d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -780,17 +740,6 @@ export default function AIChatScreen() {
           keyboardShouldPersistTaps="handled"
           ListFooterComponent={
             <>
-              {(voiceStatus === 'recording' || voiceStatus === 'processing') && (
-                <View style={[styles.voiceCard, shadows.sm]}>
-                  <WaveformBars isActive={voiceStatus === 'recording'} />
-                  <Text style={styles.voiceLabel}>
-                    {voiceStatus === 'processing' ? '✨ Transcribing...' : '🎙 Listening...'}
-                  </Text>
-                  {voiceStatus === 'recording' && (
-                    <Text style={styles.voiceTimer}>{fmt(recordingSecs)}</Text>
-                  )}
-                </View>
-              )}
               {isSending && (
                 <View style={styles.thinkingRow}>
                   <View style={styles.gAvatar}>
@@ -843,13 +792,13 @@ export default function AIChatScreen() {
             <View style={[styles.inputWrapper, inputFocused && styles.inputWrapperFocused]}>
               <TextInput
                 style={styles.input}
-                placeholder={voiceStatus === 'recording' ? '🎙 Listening...' : 'Ask to find or book a service…'}
+                placeholder="Ask to find or book a service…"
                 placeholderTextColor={colors.textTertiary}
                 value={input}
                 onChangeText={setInput}
                 multiline
                 maxLength={500}
-                editable={!isSending && voiceStatus !== 'recording'}
+                editable={!isSending}
                 onFocus={() => setInputFocused(true)}
                 onBlur={() => setInputFocused(false)}
                 onSubmitEditing={() => handleSend()}
@@ -869,18 +818,12 @@ export default function AIChatScreen() {
             </View>
 
             <Pressable
-              style={[styles.micBtn, isRecording && styles.micBtnRecording]}
-              onPress={isRecording ? stopRecording : startRecording}
-              disabled={isSending || voiceStatus === 'processing'}
+              style={styles.micBtn}
+              onPress={openVoiceCall}
+              disabled={isSending}
+              accessibilityLabel="Start voice call with Ustad G"
             >
-              {voiceStatus === 'processing'
-                ? <ActivityIndicator size="small" color="#FFF" />
-                : <Feather
-                    name={isRecording ? 'square' : 'mic'}
-                    size={19}
-                    color="#FFFFFF"
-                  />
-              }
+              <Feather name="phone" size={18} color="#FFFFFF" />
             </Pressable>
           </View>
         </View>
