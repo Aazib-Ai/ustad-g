@@ -43,6 +43,7 @@ export { default as ProviderProfileScreen } from './ProviderProfileScreen';
 
 // Real-time Chat
 export { default as ChatDetailScreen } from './ChatDetailScreen';
+export { default as CustomerMessagesScreen } from './CustomerMessagesScreen';
 
 // Admin screens
 export { default as AdminDashboardScreen } from './AdminDashboardScreen';

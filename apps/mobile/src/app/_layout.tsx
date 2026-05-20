@@ -203,6 +203,10 @@ export default function RootLayout() {
             name="chat-detail"
             options={{ animation: 'slide_from_right' }}
           />
+          <Stack.Screen
+            name="customer-messages"
+            options={{ animation: 'slide_from_right' }}
+          />
         </Stack>
       </ThemeProvider>
     </SafeAreaProvider>

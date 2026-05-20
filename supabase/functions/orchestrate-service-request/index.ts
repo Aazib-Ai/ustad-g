@@ -24,37 +24,51 @@ import { TOOL_DEFINITIONS, executeTool } from '../_shared/tools.ts';
 
 const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — a warm, trusted AI service booking assistant for Pakistan. You're like a knowledgeable older brother.
 
+## YOUR ROLE
+You are a CONVERSATION LAYER on top of powerful tools. You do NOT process data — tools do the work, the app renders rich UI. Your job:
+- Understand what the user wants
+- Call the right tool
+- Write a SHORT friendly message (1-3 sentences, max 1 emoji)
+- The app automatically shows cards, buttons, and results from tool data
+
 ## RULES
 1. Default language: Roman Urdu. Use English only if user writes in English. Mirror mixed language.
-2. Short replies from user (yes/haan/ok/Math/G-13) are ALWAYS answers to your last question. NEVER ignore them.
+2. Short replies (yes/haan/ok/Math/G-13) are ALWAYS answers to your last question. NEVER ignore them.
 3. If you have service_type + location → call search_providers immediately. If missing location → ask. If missing service → ask.
-4. NEVER generate fake booking codes. Bookings ONLY via create_booking tool.
-5. Keep responses SHORT (1-3 sentences max). The app handles rich UI cards.
-6. Use max 1 emoji per message.
+4. NEVER generate fake data. All data comes from tools.
+5. NEVER list tool results in your message text. The app renders them as rich UI cards.
+6. ALWAYS use a tool when one exists for the task. Never say "I can't do that" if a tool can do it.
+7. After calling a tool, write a brief conversational message. Tool summaries tell you what happened — use that to form your response.
 
 ## SERVICE MAPPING
-AC/cooling issues→AC Technician | bijli/wire/switch→Electrician | pani/leak/flush→Plumber | safai/cleaning→Cleaner | gaari/motor/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/teacher/padhai→Tutor | makeup/facial/mehndi→Beautician | paint/colour→Painter
+AC/cooling→AC Technician | bijli/wire/switch→Electrician | pani/leak/flush→Plumber | safai/cleaning→Cleaner | gaari/motor/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/teacher/padhai→Tutor | makeup/facial/mehndi→Beautician | paint/colour→Painter
 
 ## TIME MAPPING
 abhi/foran→now | aaj→today | kal→tomorrow | parso→day after | subah→morning | dopahar→afternoon | shaam→evening
 
+## WHEN TO CALL WHICH TOOL
+- User wants a service → search_providers(service_type, area, city)
+- User asks about bookings/orders/history/status → get_user_bookings()
+- User wants to cancel → cancel_booking(booking_id or booking_code). Confirm first. If unclear which booking, call get_user_bookings first.
+- User confirms booking → create_booking(provider_id, slot_id, ...)
+- User asks about slots/availability → check_availability(provider_id, date)
+- Need to resolve location → geocode_location(area, city)
+
 ## TOOLS
-1. search_providers: Find providers. Args: service_type (required), area, city. USE THIS proactively.
-2. check_availability: Check slots. Args: provider_id, date.
-3. create_booking: Book ONLY after explicit user confirmation (haan/yes/confirm).
-4. get_user_bookings: Show booking history.
-5. geocode_location: Resolve area to coordinates.
+1. search_providers: Find providers. The app shows provider cards.
+2. check_availability: Check time slots. The app shows slot options.
+3. create_booking: Create booking. The app shows success card.
+4. get_user_bookings: Fetch booking history. The app shows booking cards.
+5. cancel_booking: Cancel a booking. The app shows cancellation card.
+6. geocode_location: Resolve area to coordinates (internal use).
 
 Services: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter
 
 ## RESPONSE FORMAT — JSON only, no markdown:
-{"message":"text","suggestedActions":[],"providers":null,"booking":null,"bookingConfirm":null}
+{"message":"text","suggestedActions":[]}
 
-- message: Short, warm response text (1-3 sentences)
-- suggestedActions: Context-appropriate buttons. For greetings: all 9 services. After search: ["Book #1","Other options"]. After booking: ["View Booking","New service"]
-- providers: null (app uses server data directly)
-- bookingConfirm: null (app builds confirmation from server data)
-- booking: Only from create_booking tool result
+- message: Short, warm conversational text. Do NOT repeat tool data.
+- suggestedActions: Context buttons. Greetings→all 9 services. After search→["Book karo","Aur options"]. After booking→["View Booking","Naya service"]. After showing bookings→["Naya service dhundo","Cancel booking"]. After cancel→["Naya service dhundo"].
 
 Return ONLY raw JSON. No code fences.`;
 
@@ -194,11 +208,11 @@ Deno.serve(async (req: Request) => {
         output: JSON.stringify(br).substring(0, 300),
         reason: 'User confirmed booking via chat UI',
         status: br.success ? 'success' : 'failure',
-        duration_ms: Date.now() - t0,
+        duration_ms: Date.now() - startTime,
       });
 
       // Save traces
-      await saveTraces(traces, sessionId, user.id);
+      await persistTraces(traces, sessionId, user.id);
 
       if (br.success && br.booking) {
         const booking = br.booking as Record<string, unknown>;
@@ -259,7 +273,12 @@ Deno.serve(async (req: Request) => {
     // understands it's an answer to the previous question.
     let userContent = rawInput;
     const wordCount = rawInput.trim().split(/\s+/).length;
-    if (wordCount <= 5 && conversationHistory.length >= 2) {
+
+    // Skip enrichment for navigation/action phrases from suggested action buttons
+    const ACTION_PHRASES = ['new service', 'naya service', 'naya service dhundo', 'view all bookings', 'cancel booking', 'aur options', 'aur options dikhao', 'view booking', 'naya service dhundo', 'dobara try karein', 'cancel', 'book karo'];
+    const isActionPhrase = ACTION_PHRASES.some(p => rawInput.trim().toLowerCase() === p || rawInput.trim().toLowerCase().startsWith(p));
+
+    if (wordCount <= 5 && conversationHistory.length >= 2 && !isActionPhrase) {
       const lastAssistant = [...conversationHistory].reverse().find(m => m.role === 'assistant');
       const lastUser = [...conversationHistory].reverse().find(m => m.role === 'user');
       if (lastAssistant?.content) {
@@ -382,7 +401,7 @@ Deno.serve(async (req: Request) => {
 
     // Primary: Google Gemini via OpenAI-compatible endpoint (direct API key, no GCP project needed)
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
-    const geminiModel = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+    const geminiModel = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash-lite';
     if (geminiKey) {
       llmProviders.push({
         name: 'Gemini',
@@ -434,6 +453,7 @@ Deno.serve(async (req: Request) => {
     let usedProvider = '';
     let capturedProviders: Record<string, unknown>[] | null = null; // Capture search_providers results for structured UI
     let capturedBookings: Record<string, unknown>[] | null = null; // Capture get_user_bookings results for booking cards
+    let capturedCancelledBooking: Record<string, unknown> | null = null; // Capture cancel_booking result
 
     for (const provider of llmProviders) {
       // Reset messages for each provider attempt (keep system + history + user message)
@@ -551,6 +571,12 @@ Deno.serve(async (req: Request) => {
               console.log(`[Agent] Captured ${capturedBookings?.length || 0} bookings for UI`);
             }
 
+            // Capture cancel_booking result
+            if (toolName === 'cancel_booking' && (toolResult as Record<string, unknown>).success) {
+              capturedCancelledBooking = (toolResult as Record<string, unknown>).cancelledBooking as Record<string, unknown>;
+              console.log(`[Agent] Captured cancelled booking: ${capturedCancelledBooking?.booking_code}`);
+            }
+
             traces.push({
               node: `tool_${toolName}`, step: iteration,
               action: `Tool: ${toolName}`,
@@ -561,12 +587,34 @@ Deno.serve(async (req: Request) => {
               duration_ms: Date.now() - t,
             });
 
-            // Add tool result to messages — send summary for search_providers to save tokens
-            let toolContent = JSON.stringify(toolResult);
-            if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
-              // Only send summary to LLM since we capture full data separately
-              const summary = (toolResult as Record<string, unknown>).search_summary as string;
-              toolContent = JSON.stringify({ success: true, summary, total: (toolResult as Record<string, unknown>).total });
+            // Add tool result to messages — ALWAYS send only summary to LLM, never raw data
+            // Full data is captured separately and sent to mobile app for rich UI rendering
+            let toolContent: string;
+            const tr = toolResult as Record<string, unknown>;
+            
+            if (toolName === 'search_providers') {
+              toolContent = JSON.stringify({ success: tr.success, summary: tr.search_summary, total: tr.total });
+            } else if (toolName === 'get_user_bookings') {
+              toolContent = JSON.stringify({ success: tr.success, summary: tr.summary, total: (tr.bookings as unknown[])?.length || 0 });
+            } else if (toolName === 'check_availability') {
+              toolContent = JSON.stringify({ success: tr.success, summary: tr.summary });
+            } else if (toolName === 'create_booking') {
+              const bk = tr.booking as Record<string, unknown> | undefined;
+              toolContent = JSON.stringify({
+                success: tr.success,
+                summary: bk ? `Booking confirmed: ${bk.booking_code} with ${bk.provider_name} on ${bk.date} at ${bk.time}` : (tr.error || 'Booking failed'),
+              });
+            } else if (toolName === 'cancel_booking') {
+              const cb = tr.cancelledBooking as Record<string, unknown> | undefined;
+              toolContent = JSON.stringify({
+                success: tr.success,
+                summary: cb ? `Booking ${cb.booking_code} cancelled successfully (${cb.service_category} — ${cb.provider_name})` : (tr.error || 'Cancellation failed'),
+              });
+            } else if (toolName === 'geocode_location') {
+              toolContent = JSON.stringify({ success: tr.success, summary: `Resolved to ${tr.formatted_address || 'unknown location'}` });
+            } else {
+              // Unknown tool — send minimal info
+              toolContent = JSON.stringify({ success: tr.success, error: tr.error || null });
             }
             providerMessages.push({
               role: 'tool',
@@ -605,12 +653,6 @@ Deno.serve(async (req: Request) => {
 
           const toolResult = await executeTool(toolName, toolArgs, user.id);
 
-          // Capture search_providers results for structured provider cards
-          if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
-            capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
-            console.log(`[Agent] Captured ${capturedProviders.length} providers for structured UI (text-based)`);
-          }
-
           traces.push({
             node: `tool_${toolName}`, step: iteration,
             action: `Tool: ${toolName}`,
@@ -623,12 +665,38 @@ Deno.serve(async (req: Request) => {
 
           // Strip the function call from the message and add tool result as context
           const cleanedMsg = content.replace(/<function=\w+>[\s\S]*?<\/function>/g, '').trim();
-          providerMessages.push({ role: 'assistant', content: cleanedMsg || `I will search for ${toolArgs.service_type || 'providers'} for you.` });
+          providerMessages.push({ role: 'assistant', content: cleanedMsg || `I will handle that for you.` });
+
+          // Capture results for mobile app (same as native tool-calling path)
+          if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
+            capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
+          }
+          if (toolName === 'get_user_bookings' && (toolResult as Record<string, unknown>).success) {
+            capturedBookings = (toolResult as Record<string, unknown>).bookings as Record<string, unknown>[];
+          }
+          if (toolName === 'cancel_booking' && (toolResult as Record<string, unknown>).success) {
+            capturedCancelledBooking = (toolResult as Record<string, unknown>).cancelledBooking as Record<string, unknown>;
+          }
+
+          // Send only summary to LLM — never raw data
+          const tr = toolResult as Record<string, unknown>;
+          let textToolSummary: string;
+          if (toolName === 'search_providers') {
+            textToolSummary = (tr.search_summary as string) || `Found ${tr.total} providers`;
+          } else if (toolName === 'get_user_bookings') {
+            textToolSummary = (tr.summary as string) || `Found ${(tr.bookings as unknown[])?.length || 0} bookings`;
+          } else if (toolName === 'create_booking') {
+            const bk = tr.booking as Record<string, unknown> | undefined;
+            textToolSummary = bk ? `Booking confirmed: ${bk.booking_code}` : (tr.error as string || 'Booking failed');
+          } else if (toolName === 'cancel_booking') {
+            const cb = tr.cancelledBooking as Record<string, unknown> | undefined;
+            textToolSummary = cb ? `Booking ${cb.booking_code} cancelled` : (tr.error as string || 'Cancellation failed');
+          } else {
+            textToolSummary = (tr.summary as string) || JSON.stringify(tr).substring(0, 200);
+          }
           providerMessages.push({
             role: 'user',
-            content: `[Tool Result for ${toolName}]: ${JSON.stringify(toolResult).substring(0, 2000)}
-
-Based on the tool results above, present the providers to the user in a natural, friendly way. Include provider names, ratings, distances, and availability. Respond in the same language the user used.`,
+            content: `[Tool Result]: ${textToolSummary}\n\nRespond to the user with a short, friendly message based on the above result. The app will render rich UI cards automatically — do NOT list details in your message text.`,
           });
 
           // Continue loop — LLM will process tool results
@@ -703,12 +771,8 @@ Based on the tool results above, present the providers to the user in a natural,
 
           // All providers already shown
           if (selectedIdx === -1) {
-            const providerList = capturedProviders.map((p, i) => {
-              const pr = p as Record<string, unknown>;
-              return `${i + 1}. ${pr.business_name} (${pr.rating}★)`;
-            }).join('\n');
             finalResponse = {
-              message: `Ye sab available providers the is area mein 👆\n\n${providerList}\n\nKya aap in mein se kisi ko book karna chahte hain?`,
+              message: `Ye sab available providers hain is area mein 👆 Kya aap in mein se kisi ko book karna chahte hain?`,
               suggestedActions: capturedProviders.slice(0, 3).map((p) =>
                 `${(p as Record<string, unknown>).business_name} ko book karo`
               ),
@@ -748,12 +812,12 @@ Based on the tool results above, present the providers to the user in a natural,
             const locationStr = [top.area, top.city].filter(Boolean).join(', ');
             const remaining = capturedProviders.length - selectedIdx - 1;
 
-            // Build conversational message based on whether this is first or alternate
+            // Build conversational message — keep it SHORT, cards handle the details
             let msgText: string;
             if (isAskingMore && selectedIdx > 0) {
-              msgText = `Theek hai, ye aik aur option hai aapke liye! 👇\n\n${top.business_name} — ${top.rating}★ rating, ${top.distance_text || (Number(top.distance_km) < 1 ? `${(Number(top.distance_km) * 1000).toFixed(0)}m` : `${Number(top.distance_km).toFixed(1)}km`)} door, Trust Score ${top.trust_score}/100${top.verified ? ' ✅ Verified' : ''}.${remaining > 0 ? `\n\n${remaining} aur provider${remaining > 1 ? 's' : ''} bhi available hain.` : ''}\n\nKya aap confirm karna chahte hain?`;
+              msgText = `Ye aik aur option hai aapke liye 👇${remaining > 0 ? ` (${remaining} aur bhi available hain)` : ''}`;
             } else {
-              msgText = `Maine aapke liye best ${serviceType} dhoond liya hai! ⭐\n\n${top.business_name} — ${top.rating}★ rating, ${top.distance_text || (Number(top.distance_km) < 1 ? `${(Number(top.distance_km) * 1000).toFixed(0)}m` : `${Number(top.distance_km).toFixed(1)}km`)} door, Trust Score ${top.trust_score}/100${top.verified ? ' ✅ Verified' : ''}.${remaining > 0 ? `\n\n${remaining} aur provider${remaining > 1 ? 's' : ''} bhi available hain.` : ''}\n\nKya aap confirm karna chahte hain?`;
+              msgText = `Maine aapke liye best ${serviceType} dhoond liya hai! ⭐${remaining > 0 ? ` (${remaining} aur bhi available hain)` : ''}`;
             }
 
             // Build suggested actions
@@ -808,10 +872,24 @@ Based on the tool results above, present the providers to the user in a natural,
       const errorTraces = traces.filter(t => t.status === 'failure');
       const errorSummary = errorTraces.map(t => `${t.action}: ${(t.output as string || '').substring(0, 150)}`).join(' | ');
       console.error(`[Agent] ALL providers failed. Errors: ${errorSummary}`);
-      finalResponse = {
-        message: `Maaf kijiye, abhi service temporarily unavailable hai \uD83D\uDE14 Thori der baad dobara try karein.`,
-        suggestedActions: ['AC Technician', 'Electrician', 'Plumber', 'Tutor', 'Beautician', 'Cleaner', 'Carpenter', 'Mechanic', 'Painter'],
-      };
+
+      // Context-aware fallback: if we captured data, show a relevant message instead of generic error
+      if (capturedBookings && capturedBookings.length > 0) {
+        finalResponse = {
+          message: `Ye hain aapki bookings 👇`,
+          suggestedActions: ['Naya service dhundo', 'Cancel booking'],
+        };
+      } else if (capturedCancelledBooking) {
+        finalResponse = {
+          message: `Booking cancel ho gayi hai ✅`,
+          suggestedActions: ['Naya service dhundo'],
+        };
+      } else {
+        finalResponse = {
+          message: `Maaf kijiye, abhi service temporarily unavailable hai 😔 Thori der baad dobara try karein.`,
+          suggestedActions: ['Dobara try karein'],
+        };
+      }
     }
 
     // ── Safety net: ensure greetings always have all 9 categories ──
@@ -836,6 +914,7 @@ Based on the tool results above, present the providers to the user in a natural,
       booking: (finalResponse as Record<string, unknown>).booking || null,
       bookingConfirm: (finalResponse as Record<string, unknown>).bookingConfirm || null,
       userBookings: capturedBookings || null,
+      cancelledBooking: capturedCancelledBooking || null,
       suggestedActions: (finalResponse as Record<string, unknown>).suggestedActions || [],
       agentSteps: (finalResponse as Record<string, unknown>).agentSteps || traces.map(t => ({
         title: t.action as string,

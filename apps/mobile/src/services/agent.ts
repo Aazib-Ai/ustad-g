@@ -77,6 +77,14 @@ export interface BookingSuccessData {
   status: string;
 }
 
+export interface CancelledBookingData {
+  id: string;
+  booking_code: string;
+  service_category: string;
+  provider_name: string;
+  status: string;
+}
+
 export interface AgentStepData {
   title: string;
   status: 'completed' | 'failed' | 'active' | 'pending';
@@ -110,6 +118,8 @@ export interface OrchestrationResult {
   booking?: BookingSuccessData;
   /** User's booking history — present when get_user_bookings was called */
   userBookings?: UserBookingData[];
+  /** Cancelled booking — present when cancel_booking was called */
+  cancelledBooking?: CancelledBookingData;
   /** Quick reply suggestions */
   suggestedActions?: string[];
   /** Agent workflow steps for progress visualization */
@@ -168,6 +178,8 @@ export async function orchestrateRequest(
       providers: result.providers as RankedProviderResult[] | undefined,
       bookingConfirm: result.bookingConfirm as BookingConfirmData | undefined,
       booking: result.booking as BookingSuccessData | undefined,
+      userBookings: result.userBookings as UserBookingData[] | undefined,
+      cancelledBooking: result.cancelledBooking as CancelledBookingData | undefined,
       suggestedActions: result.suggestedActions as string[] | undefined,
       agentSteps: result.agentSteps as AgentStepData[] | undefined,
       total_duration_ms: result.total_duration_ms as number | undefined,

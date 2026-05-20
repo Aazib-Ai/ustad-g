@@ -6,12 +6,20 @@
  *   - Active: pulsing yellow dot
  *   - Pending: grey outline dot
  *   - Feather check icon for completed
+ *   - NEW: Tap-to-expand with TraceStepDetail for agent trace view
  */
 
 import React from 'react';
-import { StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { LayoutAnimation, Platform, Pressable, StyleSheet, Text, UIManager, View, ViewStyle } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, radii, spacing, typography } from '../../theme';
+import TraceStepDetail from './TraceStepDetail';
+import type { AgentTrace } from '../../../../../packages/shared/types';
+
+// Enable LayoutAnimation on Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 type TimelineStatus = 'completed' | 'active' | 'pending';
 
@@ -22,13 +30,21 @@ interface TimelineItemProps {
   status: TimelineStatus;
   isLast?: boolean;
   style?: ViewStyle;
+  /** Full trace data for expandable detail view */
+  trace?: AgentTrace;
+  /** Whether this step is currently expanded */
+  expanded?: boolean;
+  /** Toggle expand/collapse callback */
+  onToggle?: () => void;
 }
 
 export default function TimelineItem({
   step, title, detail, status, isLast, style,
+  trace, expanded, onToggle,
 }: TimelineItemProps) {
   const isCompleted = status === 'completed';
   const isActive = status === 'active';
+  const isExpandable = !!trace && !!onToggle;
 
   const dotBg = isCompleted
     ? colors.accent        // #FFC21A yellow
@@ -43,6 +59,17 @@ export default function TimelineItem({
     : colors.border;
 
   const lineColor = isCompleted ? colors.accent : colors.divider;
+
+  const handlePress = () => {
+    if (!isExpandable) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    onToggle!();
+  };
+
+  const ContentWrapper = isExpandable ? Pressable : View;
+  const wrapperProps = isExpandable
+    ? { onPress: handlePress, style: [styles.pressable, expanded && styles.pressableExpanded] }
+    : { style: undefined as ViewStyle | undefined };
 
   return (
     <View style={[styles.container, style]}>
@@ -64,12 +91,25 @@ export default function TimelineItem({
       </View>
 
       {/* Content */}
-      <View style={styles.content}>
-        <Text style={[styles.title, !isCompleted && !isActive && styles.titlePending]}>
-          {title}
-        </Text>
-        {detail && <Text style={styles.detail}>{detail}</Text>}
-      </View>
+      <ContentWrapper {...wrapperProps}>
+        <View style={styles.content}>
+          <View style={styles.titleRow}>
+            <Text style={[styles.title, !isCompleted && !isActive && styles.titlePending]} numberOfLines={expanded ? undefined : 1}>
+              {title}
+            </Text>
+            {isExpandable && (
+              <Feather
+                name={expanded ? 'chevron-up' : 'chevron-down'}
+                size={14}
+                color={colors.textTertiary}
+                style={styles.chevron}
+              />
+            )}
+          </View>
+          {!expanded && detail && <Text style={styles.detail} numberOfLines={2}>{detail}</Text>}
+          {expanded && trace && <TraceStepDetail trace={trace} />}
+        </View>
+      </ContentWrapper>
     </View>
   );
 }
@@ -94,14 +134,29 @@ const styles = StyleSheet.create({
     marginVertical: 3,
     borderRadius: 1,
   },
+  pressable: {
+    flex: 1,
+  },
+  pressableExpanded: {
+    // subtle highlight when expanded
+  },
   content: { flex: 1, paddingBottom: spacing.md },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 3,
+  },
   title: {
     fontSize: typography.sizes.sm,
     fontWeight: '700',
     color: colors.textPrimary,
-    marginTop: 3,
+    flex: 1,
   },
   titlePending: { color: colors.textTertiary },
+  chevron: {
+    marginLeft: spacing.xs,
+  },
   detail: {
     fontSize: typography.sizes.xs,
     color: colors.textSecondary,

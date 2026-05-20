@@ -380,8 +380,8 @@ export function getTraceDuration(trace: AgentTrace): number {
   const output = trace.output || {};
   if (typeof output.duration_ms === 'number') return output.duration_ms;
   // Legacy: may exist as top-level property from old writes
-  if (typeof (trace as Record<string, unknown>).duration_ms === 'number') {
-    return (trace as Record<string, unknown>).duration_ms as number;
+  if (typeof (trace as unknown as Record<string, unknown>).duration_ms === 'number') {
+    return (trace as unknown as Record<string, unknown>).duration_ms as number;
   }
   return 0;
 }

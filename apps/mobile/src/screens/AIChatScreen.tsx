@@ -38,6 +38,7 @@ import type { TraceStep } from '../components/features/AgentTraceLog';
 import AgentProgressPanel from '../components/features/AgentProgressPanel';
 import type { AgentStep, AgentStepStatus, DetectedEntity } from '../components/features/AgentProgressPanel';
 import ChatProviderCard from '../components/features/ChatProviderCard';
+import BookingCard from '../components/features/BookingCard';
 import BookingConfirmCard from '../components/features/BookingConfirmCard';
 import BookingSuccessCard from '../components/features/BookingSuccessCard';
 import SkeletonProviderCard from '../components/features/SkeletonProviderCard';
@@ -92,6 +93,14 @@ interface ChatMessage {
   }[];
   /** Show shimmer skeleton cards while loading */
   isLoading?: boolean;
+  /** Cancelled booking result */
+  cancelledBooking?: {
+    id: string;
+    booking_code: string;
+    service_category: string;
+    provider_name: string;
+    status: string;
+  };
 }
 
 type FeatherIcon = React.ComponentProps<typeof Feather>['name'];
@@ -542,6 +551,11 @@ export default function AIChatScreen() {
         aiMsg.userBookings = result.userBookings;
       }
 
+      // Cancelled booking result
+      if (result.cancelledBooking) {
+        aiMsg.cancelledBooking = result.cancelledBooking;
+      }
+
       // Empty state
       if (result.providers && result.providers.length === 0) {
         aiMsg.isEmpty = true;
@@ -658,13 +672,6 @@ export default function AIChatScreen() {
                 {item.userBookings && item.userBookings.length > 0 && (
                   <View style={{ marginTop: 8, gap: 8 }}>
                     {item.userBookings.map((b) => {
-                      const statusColors: Record<string, { bg: string; text: string }> = {
-                        confirmed: { bg: '#E8F5E9', text: '#2E7D32' },
-                        pending: { bg: '#FFF8E1', text: '#F9A825' },
-                        completed: { bg: '#E3F2FD', text: '#1565C0' },
-                        cancelled: { bg: '#FFEBEE', text: '#C62828' },
-                      };
-                      const sc = statusColors[b.status] || { bg: '#F5F5F5', text: '#757575' };
                       const fmtTime = (t: string) => {
                         if (!t) return '';
                         const [h, m] = t.split(':').map(Number);
@@ -672,55 +679,35 @@ export default function AIChatScreen() {
                         return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
                       };
                       return (
-                        <Pressable
+                        <BookingCard
                           key={b.id}
-                          style={{
-                            backgroundColor: '#FAFAFA', borderRadius: 14,
-                            padding: 14, borderWidth: 1, borderColor: '#F0EDE6',
-                          }}
-                          onPress={() => router.push({
+                          providerName={b.providers?.business_name || 'Provider'}
+                          serviceName={b.service_category}
+                          date={b.booking_date}
+                          time={b.start_time ? fmtTime(b.start_time) : ''}
+                          area={b.location_text || b.providers?.area || ''}
+                          bookingCode={b.booking_code}
+                          status={(b.status as 'confirmed' | 'pending' | 'completed' | 'cancelled') || 'pending'}
+                          onViewDetails={() => router.push({
                             pathname: '/booking-detail',
                             params: { bookingId: b.id },
                           })}
-                        >
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                            <Text style={{ fontSize: 14, fontWeight: '700', color: colors.textPrimary }}>
-                              {b.service_category}
-                            </Text>
-                            <View style={{ backgroundColor: sc.bg, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 }}>
-                              <Text style={{ fontSize: 11, fontWeight: '700', color: sc.text, textTransform: 'capitalize' }}>
-                                {b.status}
-                              </Text>
-                            </View>
-                          </View>
-                          {b.providers?.business_name && (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                              <Feather name="user" size={12} color={colors.textSecondary} />
-                              <Text style={{ fontSize: 13, color: colors.textSecondary, fontWeight: '500' }}>
-                                {b.providers.business_name}
-                                {b.providers.rating ? ` • ${b.providers.rating}★` : ''}
-                              </Text>
-                            </View>
-                          )}
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                            <Feather name="calendar" size={12} color={colors.textSecondary} />
-                            <Text style={{ fontSize: 12, color: colors.textTertiary }}>
-                              {b.booking_date}{b.start_time ? ` • ${fmtTime(b.start_time)}` : ''}
-                            </Text>
-                          </View>
-                          {b.location_text && (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                              <Feather name="map-pin" size={12} color={colors.textSecondary} />
-                              <Text style={{ fontSize: 12, color: colors.textTertiary }}>{b.location_text}</Text>
-                            </View>
-                          )}
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                            <Feather name="hash" size={12} color={colors.accent} />
-                            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.accent }}>{b.booking_code}</Text>
-                          </View>
-                        </Pressable>
+                          onTrace={() => router.push({
+                            pathname: '/agent-trace',
+                            params: { bookingId: b.id },
+                          })}
+                        />
                       );
                     })}
+                    {/* Cancel action hint for confirmed bookings */}
+                    {item.userBookings.some(b => b.status === 'confirmed') && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, paddingTop: 4 }}>
+                        <Feather name="info" size={12} color={colors.textTertiary} />
+                        <Text style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}>
+                          Cancel karne ke liye booking code likh kar "cancel karo" bolein
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 )}
 
@@ -734,6 +721,35 @@ export default function AIChatScreen() {
                     <Text style={styles.emptyText}>
                       We couldn't find providers in this area right now. Try a nearby area or different service.
                     </Text>
+                  </View>
+                )}
+
+                {/* Cancelled Booking Result */}
+                {item.cancelledBooking && (
+                  <View style={{
+                    marginTop: 10, padding: 16, borderRadius: 16,
+                    backgroundColor: '#FFF3F0', borderWidth: 1, borderColor: '#FFCDD2',
+                  }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                      <View style={{
+                        width: 36, height: 36, borderRadius: 18,
+                        backgroundColor: '#FFEBEE', alignItems: 'center', justifyContent: 'center',
+                      }}>
+                        <Feather name="x-circle" size={20} color="#C62828" />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: '#C62828' }}>Booking Cancelled</Text>
+                        <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 1 }}>
+                          {item.cancelledBooking.service_category} — {item.cancelledBooking.provider_name}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Feather name="hash" size={12} color={colors.textTertiary} />
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textTertiary }}>
+                        {item.cancelledBooking.booking_code}
+                      </Text>
+                    </View>
                   </View>
                 )}
 

@@ -397,6 +397,89 @@ export async function toolGetUserBookings(params: {
   };
 }
 
+// ─── Tool: cancel_booking ─────────────────────────────────────────
+
+/**
+ * Cancel a user's booking.
+ * Validates ownership, updates status, releases the slot.
+ */
+export async function toolCancelBooking(params: {
+  booking_id?: string;
+  booking_code?: string;
+}, userId: string): Promise<{
+  success: boolean;
+  cancelledBooking?: {
+    id: string;
+    booking_code: string;
+    service_category: string;
+    provider_name: string;
+    status: string;
+  };
+  error?: string;
+}> {
+  const admin = getAdmin();
+
+  // Find booking by ID or code
+  let bookingQuery = admin.from('bookings')
+    .select('id, booking_code, customer_id, provider_id, status, service_category')
+  
+  if (params.booking_id) {
+    bookingQuery = bookingQuery.eq('id', params.booking_id);
+  } else if (params.booking_code) {
+    bookingQuery = bookingQuery.eq('booking_code', params.booking_code);
+  } else {
+    return { success: false, error: 'booking_id or booking_code is required.' };
+  }
+
+  const { data: booking, error: bErr } = await bookingQuery.single();
+  if (bErr || !booking) return { success: false, error: 'Booking not found.' };
+  if ((booking.customer_id as string) !== userId) return { success: false, error: 'This booking does not belong to you.' };
+  if ((booking.status as string) === 'cancelled') return { success: false, error: 'This booking is already cancelled.' };
+  if ((booking.status as string) === 'completed') return { success: false, error: 'Cannot cancel a completed booking.' };
+
+  // Get provider name for response
+  const { data: provider } = await admin.from('providers')
+    .select('business_name').eq('id', booking.provider_id as string).single();
+
+  // Cancel the booking
+  const { error: uErr } = await admin.from('bookings')
+    .update({ status: 'cancelled' }).eq('id', booking.id as string);
+  if (uErr) return { success: false, error: 'Failed to cancel booking. Please try again.' };
+
+  // Release the slot back to available
+  const { data: slots } = await admin.from('availability_slots')
+    .select('id').eq('provider_id', booking.provider_id as string)
+    .eq('status', 'booked').limit(1);
+  if (slots?.length) {
+    await admin.from('availability_slots').update({ status: 'available' }).eq('id', (slots[0] as Record<string, unknown>).id as string);
+  }
+
+  // Log trace
+  await admin.from('agent_traces').insert({
+    session_id: crypto.randomUUID(),
+    user_id: userId,
+    booking_id: booking.id as string,
+    agent_name: 'ustad-g-agent',
+    node_name: 'cancelBookingNode',
+    action: 'Booking cancelled via AI agent',
+    input: { booking_id: booking.id, booking_code: booking.booking_code },
+    output: { status: 'cancelled' },
+    decision_reason: `User requested cancellation of ${booking.service_category}`,
+    status: 'success',
+  });
+
+  return {
+    success: true,
+    cancelledBooking: {
+      id: booking.id as string,
+      booking_code: booking.booking_code as string,
+      service_category: booking.service_category as string,
+      provider_name: (provider?.business_name as string) || 'Provider',
+      status: 'cancelled',
+    },
+  };
+}
+
 // ─── Tool: geocode_location ───────────────────────────────────────
 
 /**
@@ -513,18 +596,38 @@ export const TOOL_DEFINITIONS = [
     type: 'function' as const,
     function: {
       name: 'get_user_bookings',
-      description: 'Fetch the user\'s booking history. Use when the user asks about their bookings, past orders, or booking status.',
+      description: 'Fetch the user\'s bookings. Use for: "show my bookings", "meri bookings dikhao", "booking history", "last booking", "booking status", etc. Use limit=1 for "last booking" / "latest booking". Use status filter for "confirmed bookings", "cancelled bookings", etc.',
       parameters: {
         type: 'object',
         properties: {
           status: {
             type: 'string',
-            description: 'Filter by status: "confirmed", "completed", "cancelled", "pending", or "all". Defaults to "all".',
+            description: 'Filter by booking status. Use "confirmed" for active bookings, "cancelled" for cancelled ones, "completed" for done ones, "all" for everything.',
             enum: ['confirmed', 'completed', 'cancelled', 'pending', 'all'],
           },
           limit: {
             type: 'number',
-            description: 'Max bookings to return. Default 5.',
+            description: 'Number of bookings to return. Use 1 for "last booking" / "latest booking" / "pichli booking". Use 5 for general history. Default 5.',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'cancel_booking',
+      description: 'Cancel a user\'s existing booking. Use when the user says "cancel karo", "booking cancel", or asks to cancel a specific booking. Always confirm with the user before cancelling. Can find booking by ID or booking code.',
+      parameters: {
+        type: 'object',
+        properties: {
+          booking_id: {
+            type: 'string',
+            description: 'The booking UUID to cancel.',
+          },
+          booking_code: {
+            type: 'string',
+            description: 'The booking code (format: UG-YYYY-XXXXXX) to cancel. Use this if the user provides a booking code.',
           },
         },
       },
@@ -585,6 +688,11 @@ export async function executeTool(
       case 'get_user_bookings':
         return await toolGetUserBookings(toolArgs as {
           status?: string; limit?: number;
+        }, userId);
+
+      case 'cancel_booking':
+        return await toolCancelBooking(toolArgs as {
+          booking_id?: string; booking_code?: string;
         }, userId);
 
       case 'geocode_location':

@@ -18,3 +18,4 @@ export { default as AgentProgressPanel } from './AgentProgressPanel';
 export type { AgentStep, AgentStepStatus, DetectedEntity } from './AgentProgressPanel';
 export { default as BookingConfirmCard } from './BookingConfirmCard';
 export { default as BookingSuccessCard } from './BookingSuccessCard';
+export { default as TraceStepDetail } from './TraceStepDetail';
