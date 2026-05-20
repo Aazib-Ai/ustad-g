@@ -26,7 +26,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { orchestrateRequest } from '../services/agent';
-import type { ConversationMessage, RankedProviderResult } from '../services/agent';
+import type { ConversationMessage, RankedProviderResult, DebugInfo } from '../services/agent';
 import { supabase } from '../lib/supabase';
 import { colors, shadows } from '../theme';
 import { useAuthStore } from '../store/authStore';
@@ -101,6 +101,8 @@ interface ChatMessage {
     provider_name: string;
     status: string;
   };
+  usedProvider?: string;
+  debugInfo?: DebugInfo;
 }
 
 type FeatherIcon = React.ComponentProps<typeof Feather>['name'];
@@ -264,6 +266,7 @@ export default function AIChatScreen() {
   const [thinkingLabel, setThinkingLabel] = useState('Thinking...');
   // Track user's selected location for provider searches
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>();
+  const [expandedDebugMessageId, setExpandedDebugMessageId] = useState<string | null>(null);
 
   // ── Dynamic categories from DB (for quick chips only) ──
   const [dynamicCategories, setDynamicCategories] = useState<string[]>(PARSER_CATEGORIES);
@@ -290,6 +293,23 @@ export default function AIChatScreen() {
     fetchCategories();
   }, []);
 
+  // ── New Chat: reset conversation ──
+  const handleNewChat = useCallback(() => {
+    // Reset messages to initial greeting with fresh categories
+    setMessages([{
+      id: '0',
+      role: 'assistant',
+      text: 'Assalam-u-Alaikum! 👋\n\nMain aapka AI Service Assistant hoon. Batayein aapko kya service chahiye — main best trusted providers dhoond kar dikhaon ga!',
+      timestamp: new Date(),
+      suggestedActions: dynamicCategories,
+    }]);
+    setInput('');
+    setIsSending(false);
+    // Scroll to top after reset
+    setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
+    if (__DEV__) console.log('[AIChatScreen] New chat started — history cleared');
+  }, [dynamicCategories]);
+
   // Voice-to-text: record → transcribe → send as chat
   const {
     isRecording: isVoiceRecording,
@@ -302,10 +322,41 @@ export default function AIChatScreen() {
   const isRecording = isVoiceRecording; // used in input bar style
   const [showMapPicker, setShowMapPicker] = useState(false);
 
-  // Build conversation history for context
+  // Build conversation history for context — enriched with structured data context
   const getHistory = useCallback(
     (): ConversationMessage[] =>
-      messages.filter((m) => m.id !== '0').slice(-6).map((m) => ({ role: m.role, content: m.text })),
+      messages
+        .filter((m) => m.id !== '0')        // Exclude initial greeting
+        .filter((m) => !m.isLoading)         // Exclude loading/skeleton messages
+        .slice(-8)                           // Keep last 8 messages for context
+        .map((m) => {
+          let content = m.text || '';
+
+          // Enrich assistant messages with structured context so the LLM
+          // knows what cards/actions were shown to the user
+          if (m.role === 'assistant') {
+            if (m.bookingConfirm) {
+              const bc = m.bookingConfirm;
+              content += ` [Showed booking confirmation card: ${bc.providerName} for ${bc.serviceType} at ${bc.location}, ${bc.time}]`;
+            }
+            if (m.bookingSuccess) {
+              const bs = m.bookingSuccess;
+              content += ` [Booking confirmed: ${bs.bookingCode} with ${bs.providerName} for ${bs.serviceType}]`;
+            }
+            if (m.cancelledBooking) {
+              content += ` [Booking cancelled: ${m.cancelledBooking.booking_code}]`;
+            }
+            if (m.userBookings && m.userBookings.length > 0) {
+              content += ` [Showed ${m.userBookings.length} booking(s)]`;
+            }
+          }
+
+          // Skip messages that are still empty after enrichment
+          if (!content.trim()) return null;
+
+          return { role: m.role, content };
+        })
+        .filter(Boolean) as ConversationMessage[],
     [messages]
   );
 
@@ -395,6 +446,13 @@ export default function AIChatScreen() {
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText || input).trim();
     if (!text || isSending) return;
+
+    // Intercept new service flow to instantly clear history and start fresh
+    const cleanText = text.toLowerCase().trim();
+    if (['naya service', 'naya service dhundo', 'new service', 'new service request', 'clear history', 'reset chat'].includes(cleanText)) {
+      handleNewChat();
+      return;
+    }
 
     // Intercept map picker action
     if (text === '📍 Select from Map') {
@@ -491,6 +549,8 @@ export default function AIChatScreen() {
       const aiMsg: Partial<ChatMessage> = {
         text: result.message || '',
         suggestedActions: result.suggestedActions,
+        usedProvider: result.usedProvider,
+        debugInfo: result.debugInfo,
       };
 
       // Provider results
@@ -601,6 +661,161 @@ export default function AIChatScreen() {
             </View>
             <View style={styles.bubbleWrap}>
               <View style={[styles.bubble, styles.aiBubble, shadows.sm]}>
+                {/* Active LLM Provider Debug Badge */}
+                {item.usedProvider && (() => {
+                  const isExpanded = expandedDebugMessageId === item.id;
+                  const debugInfo = item.debugInfo || {
+                    usedProvider: item.usedProvider,
+                    total_duration_ms: 0,
+                    attempts: [
+                      { provider: item.usedProvider, status: 'success' as const, duration_ms: 0 }
+                    ]
+                  };
+                  return (
+                    <View style={{ width: '100%', alignItems: 'flex-start' }}>
+                      <Pressable
+                        onPress={() => setExpandedDebugMessageId(isExpanded ? null : item.id)}
+                        style={({ pressed }) => ({
+                          alignSelf: 'flex-start',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          backgroundColor: item.usedProvider!.toLowerCase().includes('gemini') ? '#F7F4EC' : '#FFF3E0',
+                          borderWidth: 1,
+                          borderColor: item.usedProvider!.toLowerCase().includes('gemini') ? '#DFFF00' : '#FFE0B2',
+                          borderRadius: 8,
+                          paddingHorizontal: 8,
+                          paddingVertical: 3,
+                          marginBottom: 8,
+                          gap: 4,
+                          opacity: pressed ? 0.7 : 1,
+                        })}
+                      >
+                        <Feather
+                          name={item.usedProvider!.toLowerCase().includes('gemini') ? "check-circle" : "alert-circle"}
+                          size={10}
+                          color={item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100"}
+                        />
+                        <Text style={{
+                          fontSize: 10,
+                          fontWeight: '700',
+                          color: item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100",
+                        }}>
+                          {item.usedProvider!.toLowerCase().includes('gemini') ? 'Gemini 2.5' : `${item.usedProvider} (Fallback)`}
+                        </Text>
+                        <Feather
+                          name={isExpanded ? "chevron-up" : "chevron-down"}
+                          size={10}
+                          color={item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100"}
+                          style={{ marginLeft: 2 }}
+                        />
+                      </Pressable>
+
+                      {isExpanded && (
+                        <View style={{
+                          alignSelf: 'stretch',
+                          marginTop: 2,
+                          marginBottom: 10,
+                          backgroundColor: '#FFFFFF',
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: '#EAE6DB',
+                          padding: 12,
+                        }}>
+                          <Text style={{
+                            fontSize: 11,
+                            fontWeight: '800',
+                            color: '#0B0B0B',
+                            marginBottom: 8,
+                          }}>
+                            🔍 Orchestration Diagnostics
+                          </Text>
+                          
+                          <View style={{ gap: 8 }}>
+                            {/* Row for Model & Latency */}
+                            <View style={{
+                              flexDirection: 'row',
+                              justifyContent: 'space-between',
+                              borderBottomWidth: 1,
+                              borderBottomColor: '#F5F2EB',
+                              paddingBottom: 6,
+                            }}>
+                              <View>
+                                <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600' }}>Active Provider</Text>
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0B0B0B', marginTop: 1 }}>{debugInfo.usedProvider}</Text>
+                              </View>
+                              <View style={{ alignItems: 'flex-end' }}>
+                                <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600', textAlign: 'right' }}>Total Latency</Text>
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0B0B0B', marginTop: 1, textAlign: 'right' }}>
+                                  {debugInfo.total_duration_ms > 0 ? `${debugInfo.total_duration_ms} ms` : 'N/A'}
+                                </Text>
+                              </View>
+                            </View>
+
+                            {/* Attempts Timeline */}
+                            <View style={{ marginTop: 2 }}>
+                              <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600', marginBottom: 6 }}>Routing Pipeline</Text>
+                              {debugInfo.attempts.map((attempt, index) => {
+                                const isSuccess = attempt.status === 'success';
+                                return (
+                                  <View key={index} style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'flex-start',
+                                    gap: 6,
+                                    paddingVertical: 4,
+                                    borderLeftWidth: 2,
+                                    borderLeftColor: isSuccess ? '#DFFF00' : '#FFE0B2',
+                                    paddingLeft: 6,
+                                    marginLeft: 2,
+                                    marginBottom: index === debugInfo.attempts.length - 1 ? 0 : 4,
+                                  }}>
+                                    <View style={{ flex: 1 }}>
+                                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <Text style={{ fontSize: 10, fontWeight: '700', color: '#0B0B0B' }}>
+                                          {attempt.provider} API Call
+                                        </Text>
+                                        <Text style={{
+                                          fontSize: 8,
+                                          fontWeight: '700',
+                                          color: isSuccess ? '#2E7D32' : '#C62828',
+                                          backgroundColor: isSuccess ? '#E8F5E9' : '#FFEBEE',
+                                          paddingHorizontal: 4,
+                                          paddingVertical: 1,
+                                          borderRadius: 4,
+                                        }}>
+                                          {isSuccess ? 'SUCCESS' : 'FAILED'}
+                                        </Text>
+                                      </View>
+                                      
+                                      <Text style={{ fontSize: 9, color: colors.textTertiary, marginTop: 1 }}>
+                                        Duration: {attempt.duration_ms > 0 ? `${attempt.duration_ms} ms` : 'N/A'}
+                                      </Text>
+                                      
+                                      {attempt.error && (
+                                        <View style={{
+                                          marginTop: 4,
+                                          padding: 6,
+                                          backgroundColor: '#FFF8F6',
+                                          borderRadius: 6,
+                                          borderWidth: 1,
+                                          borderColor: '#FFEBEE',
+                                        }}>
+                                          <Text style={{ fontSize: 8, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace', color: '#C62828' }}>
+                                            {attempt.error}
+                                          </Text>
+                                        </View>
+                                      )}
+                                    </View>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })()}
+
                 {/* Trace logs */}
                 {item.traceSteps && item.traceSteps.length > 0 && (
                   <View style={{ marginBottom: 10 }}>
@@ -853,6 +1068,24 @@ export default function AIChatScreen() {
         <LockedHeader
           title="Service Assistant"
           subtitle="AI-powered • Find & book trusted providers"
+          rightElement={
+            <Pressable
+              onPress={handleNewChat}
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 1.2,
+                borderColor: colors.border,
+              }}
+              hitSlop={8}
+            >
+              <Feather name="edit" size={16} color={colors.textPrimary} />
+            </Pressable>
+          }
         />
       </SafeAreaView>
 

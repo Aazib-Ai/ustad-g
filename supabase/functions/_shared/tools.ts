@@ -36,6 +36,7 @@ export async function toolSearchProviders(params: {
   service_type: string;
   area?: string;
   city?: string;
+  sub_service?: string;
   user_lat?: number;
   user_lng?: number;
 }): Promise<{
@@ -59,7 +60,7 @@ export async function toolSearchProviders(params: {
       service_categories!inner(name, slug)`)
     .eq('status', 'available')
     .eq('service_categories.name', serviceType)
-    .limit(1); // Only fetch the best match — agentic flow auto-selects #1, saves tokens
+    .limit(5); // Fetch top 5 for agentic cycling — user can ask "aur options" to see next
 
   if (error || !providers?.length) {
     return {
@@ -68,6 +69,74 @@ export async function toolSearchProviders(params: {
       total: 0,
       search_summary: `No ${serviceType} providers found${area ? ` near ${area}` : ''}${city ? ` in ${city}` : ''}. The user should try a different area, time, or service.`,
     };
+  }
+
+  // 1b. If sub_service is provided, filter providers who offer that specific sub-service
+  let matchedSubServices: Record<string, { service_name: string; description: string; base_price: number }[]> = {};
+  let filteredProviders = providers;
+
+  if (params.sub_service) {
+    const subSvc = params.sub_service.toLowerCase();
+    const providerIds = providers.map((p: Record<string, unknown>) => p.id as string);
+
+    // Fetch provider_services for these providers
+    const { data: pServices } = await admin
+      .from('provider_services')
+      .select('provider_id, service_name, description, base_price')
+      .in('provider_id', providerIds);
+
+    if (pServices) {
+      // Group by provider and find matches
+      for (const ps of pServices) {
+        const pid = ps.provider_id as string;
+        if (!matchedSubServices[pid]) matchedSubServices[pid] = [];
+
+        // Fuzzy match: check if the sub-service name contains the search term or vice versa
+        const svcName = (ps.service_name as string).toLowerCase();
+        if (svcName.includes(subSvc) || subSvc.includes(svcName) ||
+            svcName.split(/\s+/).some((w: string) => subSvc.includes(w) && w.length > 2)) {
+          matchedSubServices[pid].push({
+            service_name: ps.service_name as string,
+            description: ps.description as string || '',
+            base_price: ps.base_price as number || 0,
+          });
+        }
+      }
+
+      // Prefer providers who have the matched sub-service, but still include others
+      const withMatch = providers.filter((p: Record<string, unknown>) =>
+        matchedSubServices[p.id as string]?.length > 0
+      );
+      const withoutMatch = providers.filter((p: Record<string, unknown>) =>
+        !matchedSubServices[p.id as string]?.length
+      );
+
+      // If we have providers with the sub-service match, prioritize them
+      if (withMatch.length > 0) {
+        filteredProviders = [...withMatch, ...withoutMatch];
+      }
+    }
+
+    console.log(`[Tools] Sub-service filter "${params.sub_service}": ${Object.keys(matchedSubServices).filter(k => matchedSubServices[k].length > 0).length}/${providers.length} providers matched`);
+  } else {
+    // Even without sub_service filter, fetch all provider_services for context
+    const providerIds = providers.map((p: Record<string, unknown>) => p.id as string);
+    const { data: pServices } = await admin
+      .from('provider_services')
+      .select('provider_id, service_name, description, base_price')
+      .in('provider_id', providerIds);
+
+    if (pServices) {
+      for (const ps of pServices) {
+        const pid = ps.provider_id as string;
+        if (!matchedSubServices[pid]) matchedSubServices[pid] = [];
+        matchedSubServices[pid].push({
+          service_name: ps.service_name as string,
+          description: ps.description as string || '',
+          base_price: ps.base_price as number || 0,
+        });
+      }
+    }
   }
 
   // 2. Geocode user location
@@ -100,7 +169,7 @@ export async function toolSearchProviders(params: {
   const dates = [todayStr, tomorrowStr];
 
   const slotResults: Record<string, { id: string; start_time: string; end_time: string; slot_date: string }[]> = {};
-  for (const p of providers) {
+  for (const p of filteredProviders) {
     const { data: slots } = await admin
       .from('availability_slots')
       .select('id, start_time, end_time, slot_date')
@@ -125,7 +194,7 @@ export async function toolSearchProviders(params: {
 
   // 5. Deterministic ranking (AGENTS.md Section 10)
   const ranked = rankProviders(
-    providers.map((p: Record<string, unknown>) => ({
+    filteredProviders.map((p: Record<string, unknown>) => ({
       id: p.id as string,
       businessName: p.business_name as string,
       rating: Number(p.rating) || 0,
@@ -140,9 +209,10 @@ export async function toolSearchProviders(params: {
 
   // 6. Build response
   const rankedProviders = ranked.map((r, idx) => {
-    const p = providers.find((pr: Record<string, unknown>) => pr.id === r.id) as Record<string, unknown>;
+    const p = filteredProviders.find((pr: Record<string, unknown>) => pr.id === r.id) as Record<string, unknown>;
     const dist = distMap[r.id];
     const slots = slotResults[r.id] || [];
+    const subServices = matchedSubServices[r.id] || [];
     return {
       rank: idx + 1,
       id: r.id,
@@ -168,14 +238,25 @@ export async function toolSearchProviders(params: {
       available_slots: slots.map(s => ({
         id: s.id, start_time: s.start_time, end_time: s.end_time, slot_date: s.slot_date,
       })),
+      // Sub-services offered by this provider (all or matched)
+      services_offered: subServices.length > 0 ? subServices : undefined,
+      matched_sub_service: params.sub_service || undefined,
     };
   });
+
+  // Add current PKT time context so the agent is time-aware
+  const nowPKT = new Date(Date.now() + (5 * 60 * 60 * 1000));
+  const currentTimeStr = `${String(nowPKT.getUTCHours()).padStart(2, '0')}:${String(nowPKT.getUTCMinutes()).padStart(2, '0')}`;
+  const isLateEvening = nowPKT.getUTCHours() >= 20;
+  const timeContext = isLateEvening
+    ? `Current time: ${currentTimeStr} PKT (late evening — suggest tomorrow's slots to the user).`
+    : `Current time: ${currentTimeStr} PKT.`;
 
   return {
     success: true,
     providers: rankedProviders,
     total: rankedProviders.length,
-    search_summary: `Found ${rankedProviders.length} ${serviceType} providers${area ? ` near ${area}` : ''}. Top: ${rankedProviders[0]?.business_name} (${rankedProviders[0]?.rating}★, ${rankedProviders[0]?.distance_text}, trust: ${rankedProviders[0]?.trust_score}/100).`,
+    search_summary: `Found ${rankedProviders.length} ${serviceType} providers${area ? ` near ${area}` : ''}. Top: ${rankedProviders[0]?.business_name} (${rankedProviders[0]?.rating}★, ${rankedProviders[0]?.distance_text}, trust: ${rankedProviders[0]?.trust_score}/100). ${timeContext} IMPORTANT: Ask the user when they want the service before creating a booking.`,
   };
 }
 
@@ -183,15 +264,19 @@ export async function toolSearchProviders(params: {
 
 /**
  * Check available time slots for a specific provider on a date.
+ * Optionally filter by time preference (morning/afternoon/evening).
+ * Automatically filters out past slots for today.
  */
 export async function toolCheckAvailability(params: {
   provider_id: string;
   date: string;
+  time_preference?: string;
 }): Promise<{
   success: boolean;
   provider_name: string;
   date: string;
-  slots: { id: string; start_time: string; end_time: string }[];
+  current_time_pkt: string;
+  slots: { id: string; start_time: string; end_time: string; period: string }[];
   summary: string;
 }> {
   const admin = getAdmin();
@@ -208,6 +293,14 @@ export async function toolCheckAvailability(params: {
   // Resolve date
   const targetDate = resolveDate(params.date);
 
+  // Get current PKT time for filtering
+  const nowPKT = new Date(Date.now() + (5 * 60 * 60 * 1000));
+  const currentHour = nowPKT.getUTCHours();
+  const currentMinute = nowPKT.getUTCMinutes();
+  const currentTimeStr = `${String(currentHour).padStart(2, '0')}:${String(currentMinute).padStart(2, '0')}`;
+  const todayStr = fmtDate(new Date());
+  const isToday = targetDate === todayStr;
+
   const { data: slots, error } = await admin
     .from('availability_slots')
     .select('id, start_time, end_time')
@@ -222,18 +315,82 @@ export async function toolCheckAvailability(params: {
       success: false,
       provider_name: providerName,
       date: targetDate,
+      current_time_pkt: currentTimeStr,
       slots: [],
-      summary: `${providerName} has no available slots on ${targetDate}.`,
+      summary: `${providerName} has no available slots on ${targetDate}. Ask the user if they'd like to try tomorrow or another day.`,
     };
   }
 
-  const typedSlots = slots as { id: string; start_time: string; end_time: string }[];
+  // Classify each slot into period and filter past slots for today
+  const classifyPeriod = (startTime: string): string => {
+    const [h] = startTime.split(':').map(Number);
+    if (h < 12) return 'morning';
+    if (h < 17) return 'afternoon';
+    return 'evening';
+  };
+
+  let typedSlots = (slots as { id: string; start_time: string; end_time: string }[]).map(s => ({
+    ...s,
+    period: classifyPeriod(s.start_time),
+  }));
+
+  // Filter out past slots if checking today
+  if (isToday) {
+    typedSlots = typedSlots.filter(s => {
+      const [h, m] = s.start_time.split(':').map(Number);
+      // Only keep slots that start at least 1 hour from now
+      return (h > currentHour + 1) || (h === currentHour + 1 && m >= currentMinute);
+    });
+  }
+
+  // Filter by time preference if provided
+  if (params.time_preference) {
+    const pref = params.time_preference.toLowerCase();
+    let prefPeriod = '';
+    if (pref.includes('morning') || pref.includes('subah')) prefPeriod = 'morning';
+    else if (pref.includes('afternoon') || pref.includes('dopahar')) prefPeriod = 'afternoon';
+    else if (pref.includes('evening') || pref.includes('shaam')) prefPeriod = 'evening';
+
+    if (prefPeriod) {
+      const filtered = typedSlots.filter(s => s.period === prefPeriod);
+      // Only filter if we have matches — otherwise show all and tell user
+      if (filtered.length > 0) {
+        typedSlots = filtered;
+      }
+    }
+  }
+
+  if (typedSlots.length === 0) {
+    const isLate = currentHour >= 18;
+    return {
+      success: false,
+      provider_name: providerName,
+      date: targetDate,
+      current_time_pkt: currentTimeStr,
+      slots: [],
+      summary: isToday && isLate
+        ? `${providerName} ke aaj ke slots khatam ho gaye hain (abhi ${currentTimeStr} PKT hai). Kal ke liye check karein?`
+        : `${providerName} has no available ${params.time_preference || ''} slots on ${targetDate}. Try a different time or day.`,
+    };
+  }
+
+  // Group summary by period
+  const morningSlots = typedSlots.filter(s => s.period === 'morning');
+  const afternoonSlots = typedSlots.filter(s => s.period === 'afternoon');
+  const eveningSlots = typedSlots.filter(s => s.period === 'evening');
+
+  const parts: string[] = [];
+  if (morningSlots.length) parts.push(`Subah: ${morningSlots.map(s => s.start_time).join(', ')}`);
+  if (afternoonSlots.length) parts.push(`Dopahar: ${afternoonSlots.map(s => s.start_time).join(', ')}`);
+  if (eveningSlots.length) parts.push(`Shaam: ${eveningSlots.map(s => s.start_time).join(', ')}`);
+
   return {
     success: true,
     provider_name: providerName,
     date: targetDate,
+    current_time_pkt: currentTimeStr,
     slots: typedSlots,
-    summary: `${providerName} has ${typedSlots.length} available slot(s) on ${targetDate}: ${typedSlots.map(s => s.start_time).join(', ')}.`,
+    summary: `${providerName} ke ${targetDate} ke available slots (${typedSlots.length}): ${parts.join(' | ')}. Present these to the user and let them choose which slot they prefer. Do NOT auto-select a slot.`,
   };
 }
 
@@ -506,6 +663,85 @@ export async function toolGeocodeLocation(params: {
   };
 }
 
+// ─── Tool: get_provider_services ──────────────────────────────────
+
+/**
+ * Get available sub-services for a service category.
+ * Used by the agent to ask the user what specific problem they have.
+ */
+export async function toolGetProviderServices(params: {
+  service_type: string;
+}): Promise<{
+  success: boolean;
+  service_type: string;
+  sub_services: { name: string; description: string; avg_price: number }[];
+  total: number;
+}> {
+  const admin = getAdmin();
+  const serviceType = params.service_type;
+
+  // Query distinct services offered by providers in this category
+  const { data: services, error } = await admin
+    .from('provider_services')
+    .select(`
+      service_name,
+      description,
+      base_price,
+      providers!inner(
+        status,
+        service_categories!inner(name)
+      )
+    `)
+    .eq('providers.status', 'available')
+    .eq('providers.service_categories.name', serviceType);
+
+  if (error || !services?.length) {
+    console.warn(`[Tools] get_provider_services: no services found for ${serviceType}:`, error?.message);
+    return {
+      success: false,
+      service_type: serviceType,
+      sub_services: [],
+      total: 0,
+    };
+  }
+
+  // Deduplicate by service_name and calculate average price
+  const serviceMap = new Map<string, { descriptions: string[]; prices: number[]; count: number }>();
+  for (const s of services) {
+    const name = s.service_name as string;
+    const existing = serviceMap.get(name);
+    if (existing) {
+      if (s.description) existing.descriptions.push(s.description as string);
+      existing.prices.push(s.base_price as number);
+      existing.count++;
+    } else {
+      serviceMap.set(name, {
+        descriptions: s.description ? [s.description as string] : [],
+        prices: [s.base_price as number],
+        count: 1,
+      });
+    }
+  }
+
+  const subServices = Array.from(serviceMap.entries()).map(([name, data]) => ({
+    name,
+    description: data.descriptions[0] || '',
+    avg_price: Math.round(data.prices.reduce((a, b) => a + b, 0) / data.prices.length),
+  }));
+
+  // Sort by avg_price ascending for user-friendly display
+  subServices.sort((a, b) => a.avg_price - b.avg_price);
+
+  console.log(`[Tools] get_provider_services(${serviceType}): found ${subServices.length} sub-services`);
+
+  return {
+    success: true,
+    service_type: serviceType,
+    sub_services: subServices,
+    total: subServices.length,
+  };
+}
+
 // ─── Groq Tool Definitions (JSON Schema for function calling) ─────
 
 export const TOOL_DEFINITIONS = [
@@ -513,13 +749,13 @@ export const TOOL_DEFINITIONS = [
     type: 'function' as const,
     function: {
       name: 'search_providers',
-      description: 'Search for service providers by type and location. Returns ranked providers with ratings, distances, trust scores, and available time slots. Use this when the user asks for a service (e.g. "AC technician chahiye", "find me a plumber in G-13").',
+      description: 'Search for service providers by type and location. Returns ranked providers with ratings, distances, trust scores, available time slots, and their sub-services. Use this when the user has described their specific problem OR when you already know what service they need.',
       parameters: {
         type: 'object',
         properties: {
           service_type: {
             type: 'string',
-            description: 'Service category name. Must be one of: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic',
+            description: 'Service category name. Must be one of: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter',
           },
           area: {
             type: 'string',
@@ -528,6 +764,27 @@ export const TOOL_DEFINITIONS = [
           city: {
             type: 'string',
             description: 'City name (e.g. "Islamabad", "Lahore", "Karachi"). Defaults to "Islamabad" if not mentioned.',
+          },
+          sub_service: {
+            type: 'string',
+            description: 'Specific sub-service the user needs (e.g. "Switchboard Installation", "AC Gas Refill", "Pipe Repair"). When provided, providers offering this specific service are prioritized and their pricing for it is shown.',
+          },
+        },
+        required: ['service_type'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_provider_services',
+      description: 'Get available sub-services for a service category. Use this when the user mentions a service type (e.g. "Electrician chahiye") but has NOT described their specific problem yet. Returns a list of sub-services like "Wiring & Rewiring", "Switchboard Installation", "Fan Installation", etc. Show these as suggested actions so the user can pick their specific need.',
+      parameters: {
+        type: 'object',
+        properties: {
+          service_type: {
+            type: 'string',
+            description: 'Service category name. Must be one of: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter',
           },
         },
         required: ['service_type'],
@@ -538,7 +795,7 @@ export const TOOL_DEFINITIONS = [
     type: 'function' as const,
     function: {
       name: 'check_availability',
-      description: 'Check available time slots for a specific provider on a specific date. Use this when the user wants to see when a provider is free.',
+      description: 'Check available time slots for a specific provider on a date. Use this AFTER showing a provider and the user says they want to book — ask when they want the service, then call this to show available slots. Groups slots by morning/afternoon/evening and filters out past slots automatically.',
       parameters: {
         type: 'object',
         properties: {
@@ -549,6 +806,10 @@ export const TOOL_DEFINITIONS = [
           date: {
             type: 'string',
             description: 'Date to check. Can be "today", "tomorrow", "parso" (day after tomorrow), or "YYYY-MM-DD" format.',
+          },
+          time_preference: {
+            type: 'string',
+            description: 'Optional time preference: "morning"/"subah", "afternoon"/"dopahar", or "evening"/"shaam". Filters slots to the preferred time period.',
           },
         },
         required: ['provider_id', 'date'],
@@ -671,12 +932,17 @@ export async function executeTool(
       case 'search_providers':
         return await toolSearchProviders(toolArgs as {
           service_type: string; area?: string; city?: string;
-          user_lat?: number; user_lng?: number;
+          sub_service?: string; user_lat?: number; user_lng?: number;
+        });
+
+      case 'get_provider_services':
+        return await toolGetProviderServices(toolArgs as {
+          service_type: string;
         });
 
       case 'check_availability':
         return await toolCheckAvailability(toolArgs as {
-          provider_id: string; date: string;
+          provider_id: string; date: string; time_preference?: string;
         });
 
       case 'create_booking':

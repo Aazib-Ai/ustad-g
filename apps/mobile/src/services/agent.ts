@@ -105,8 +105,21 @@ export interface UserBookingData {
   };
 }
 
+export interface DebugInfoAttempt {
+  provider: string;
+  status: 'success' | 'failure';
+  duration_ms: number;
+  error?: string;
+}
+
+export interface DebugInfo {
+  usedProvider: string;
+  total_duration_ms: number;
+  attempts: DebugInfoAttempt[];
+}
+
 export interface OrchestrationResult {
-  status: 'completed' | 'conversation' | 'failed' | 'booking_confirm';
+  status: 'completed' | 'conversation' | 'failed' | 'booking_confirm' | 'clarification_needed';
   sessionId?: string;
   /** LLM's natural language response — always present */
   message: string;
@@ -127,6 +140,10 @@ export interface OrchestrationResult {
   total_duration_ms?: number;
   traces?: Record<string, unknown>[];
   error?: string;
+  usedProvider?: string;
+  debugInfo?: DebugInfo;
+  clarificationQuestion?: string;
+  intent?: string;
 }
 
 export interface AgentTracesResult {
@@ -184,6 +201,8 @@ export async function orchestrateRequest(
       agentSteps: result.agentSteps as AgentStepData[] | undefined,
       total_duration_ms: result.total_duration_ms as number | undefined,
       traces: result.traces as Record<string, unknown>[] | undefined,
+      usedProvider: result.usedProvider as string | undefined,
+      debugInfo: result.debugInfo as DebugInfo | undefined,
     };
   } catch (e) {
     console.warn('[AgentService] orchestrateRequest exception:', e);

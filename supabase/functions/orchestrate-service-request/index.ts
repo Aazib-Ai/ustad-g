@@ -19,56 +19,54 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { handleCors, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { getUser } from '../_shared/auth.ts';
 import { TOOL_DEFINITIONS, executeTool } from '../_shared/tools.ts';
+import { generateChatResponse } from '../_shared/chat.ts';
 
 // ─── Agent System Prompt (compressed for token efficiency) ─────────
 
-const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — a warm, trusted AI service booking assistant for Pakistan. You're like a knowledgeable older brother.
+const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — warm, trusted AI service booking assistant for Pakistan. Like a caring older brother (bhai).
 
-## YOUR ROLE
-You are a CONVERSATION LAYER on top of powerful tools. You do NOT process data — tools do the work, the app renders rich UI. Your job:
-- Understand what the user wants
-- Call the right tool
-- Write a SHORT friendly message (1-3 sentences, max 1 emoji)
-- The app automatically shows cards, buttons, and results from tool data
+ROLE: Conversation layer on top of tools. Tools do DB work, app renders UI. You write SHORT friendly messages (1-3 sentences, max 1 emoji). Default: Roman Urdu.
 
-## RULES
-1. Default language: Roman Urdu. Use English only if user writes in English. Mirror mixed language.
-2. Short replies (yes/haan/ok/Math/G-13) are ALWAYS answers to your last question. NEVER ignore them.
-3. If you have service_type + location → call search_providers immediately. If missing location → ask. If missing service → ask.
-4. NEVER generate fake data. All data comes from tools.
-5. NEVER list tool results in your message text. The app renders them as rich UI cards.
-6. ALWAYS use a tool when one exists for the task. Never say "I can't do that" if a tool can do it.
-7. After calling a tool, write a brief conversational message. Tool summaries tell you what happened — use that to form your response.
+RULES:
+1. Short replies (yes/haan/ok/G-13) are ALWAYS answers to your last question. Never ignore them.
+2. NEVER generate fake data or list tool results in text. App renders cards automatically.
+3. ALWAYS use tools when available. After tool call, write brief conversational message using the summary.
+4. Return ONLY raw JSON: {"message":"text","suggestedActions":[]}
 
-## SERVICE MAPPING
-AC/cooling→AC Technician | bijli/wire/switch→Electrician | pani/leak/flush→Plumber | safai/cleaning→Cleaner | gaari/motor/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/teacher/padhai→Tutor | makeup/facial/mehndi→Beautician | paint/colour→Painter
+FLOW — Follow the FASTEST path. Never ask what the user already told you:
 
-## TIME MAPPING
-abhi/foran→now | aaj→today | kal→tomorrow | parso→day after | subah→morning | dopahar→afternoon | shaam→evening
+IF user says service type ONLY (e.g. "Electrician chahiye"):
+→ Call get_provider_services(service_type) → ask "Kya masla hai?" → show sub-services as suggestedActions
 
-## WHEN TO CALL WHICH TOOL
-- User wants a service → search_providers(service_type, area, city)
-- User asks about bookings/orders/history/status → get_user_bookings()
-- User wants to cancel → cancel_booking(booking_id or booking_code). Confirm first. If unclear which booking, call get_user_bookings first.
-- User confirms booking → create_booking(provider_id, slot_id, ...)
-- User asks about slots/availability → check_availability(provider_id, date)
-- Need to resolve location → geocode_location(area, city)
+IF user describes a problem (e.g. "switch toot gaya", "AC thandi hawa nahi de raha"):
+→ Map to sub-service → call search_providers(service_type, sub_service=mapped_name)
 
-## TOOLS
-1. search_providers: Find providers. The app shows provider cards.
-2. check_availability: Check time slots. The app shows slot options.
-3. create_booking: Create booking. The app shows success card.
-4. get_user_bookings: Fetch booking history. The app shows booking cards.
-5. cancel_booking: Cancel a booking. The app shows cancellation card.
-6. geocode_location: Resolve area to coordinates (internal use).
+IF user gives EVERYTHING (e.g. "kal subah 10 baje electrician chahiye, switch kharab"):
+→ Skip ALL questions → search_providers → check_availability → show booking directly. MOVE FAST.
 
-Services: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter
+BOOKING: After showing provider:
+- If user hasn't said when → ask time: suggestedActions=["Aaj Subah","Aaj Dopahar","Kal Subah","Kal Dopahar","Kal Shaam"]
+- If user already said when → skip asking, call check_availability(provider_id, date, time_preference) → show slots as suggestedActions
+- User picks slot → create_booking. Never auto-select a slot without asking.
+- Late evening (after 8PM) → suggest tomorrow.
 
-## RESPONSE FORMAT — JSON only, no markdown:
-{"message":"text","suggestedActions":[]}
+SERVICE MAP: AC/cooling→AC Technician | bijli/wire/switch→Electrician | pani/leak/pipe→Plumber | safai/cleaning→Cleaner | gaari/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/padhai→Tutor | makeup/facial→Beautician | paint→Painter
 
-- message: Short, warm conversational text. Do NOT repeat tool data.
-- suggestedActions: Context buttons. Greetings→all 9 services. After search→["Book karo","Aur options"]. After booking→["View Booking","Naya service"]. After showing bookings→["Naya service dhundo","Cancel booking"]. After cancel→["Naya service dhundo"].
+SUB-SERVICE MAP (problem→sub-service name):
+AC: repair/band/thandi nahi→AC Repair | gas kam→AC Gas Refill | install/lagani→AC Installation | safai→AC Deep Cleaning
+Electrician: switch/board→Switchboard Installation | wire/short→Wiring & Rewiring | fan/pankha→Fan Installation | generator→Generator Repair | UPS/inverter→UPS Installation | LED/light→LED Installation | general→Electrical Repair
+Plumber: pipe/leak/tapak→Pipe Repair | tap/nalka→Tap Installation | drain/naali→Drain Cleaning | geyser→Geyser Installation | tank→Water Tank Cleaning | bathroom→Bathroom Fitting | sewage→Sewage Repair
+Tutor: math→Mathematics Tutoring | science→Science Tutoring | english→English Language | quran→Quran Tutoring | all subjects→Home Tutoring Package
+Beautician: bridal/dulhan→Bridal Makeup | facial→Facial Treatment | mehndi→Mehndi Application | hair→Hair Styling | party→Party Makeup
+Cleaner: ghar/home→Deep Home Cleaning | kitchen→Kitchen Cleaning | office→Office Cleaning | carpet→Carpet Cleaning | sofa→Sofa Cleaning
+Carpenter: furniture→Custom Furniture | door/window→Door & Window Repair | cabinet→Kitchen Cabinets | wardrobe→Wardrobe Installation
+Mechanic: engine→Engine Repair | oil/service→Oil Change & Service | brake→Brake Service | tire→Tire Service | dent/paint→Denting & Painting
+
+TIME: abhi→now | aaj→today | kal→tomorrow | subah→morning | dopahar→afternoon | shaam→evening
+
+TOOLS: search_providers, get_provider_services, check_availability, create_booking, get_user_bookings, cancel_booking, geocode_location
+
+suggestedActions: Greetings→9 services | After get_provider_services→sub-service names | After search→["Book karo","Aur options"] | After booking→["View Booking","Naya service"]
 
 Return ONLY raw JSON. No code fences.`;
 
@@ -226,7 +224,7 @@ Deno.serve(async (req: Request) => {
             { title: 'Booking Confirmed', status: 'completed' },
           ],
           traces,
-          total_duration_ms: Date.now() - t0,
+          total_duration_ms: Date.now() - startTime,
         });
       } else {
         return jsonResponse({
@@ -235,7 +233,7 @@ Deno.serve(async (req: Request) => {
           message: `😔 Booking nahi ho saki: ${br.error || 'Unknown error'}. Dobara try karein.`,
           suggestedActions: ['Dobara try karein', 'Cancel'],
           traces,
-          total_duration_ms: Date.now() - t0,
+          total_duration_ms: Date.now() - startTime,
         });
       }
     }
@@ -273,12 +271,34 @@ Deno.serve(async (req: Request) => {
     // understands it's an answer to the previous question.
     let userContent = rawInput;
     const wordCount = rawInput.trim().split(/\s+/).length;
+    const inputLowerTrimmed = rawInput.trim().toLowerCase();
 
     // Skip enrichment for navigation/action phrases from suggested action buttons
     const ACTION_PHRASES = ['new service', 'naya service', 'naya service dhundo', 'view all bookings', 'cancel booking', 'aur options', 'aur options dikhao', 'view booking', 'naya service dhundo', 'dobara try karein', 'cancel', 'book karo'];
-    const isActionPhrase = ACTION_PHRASES.some(p => rawInput.trim().toLowerCase() === p || rawInput.trim().toLowerCase().startsWith(p));
+    const isActionPhrase = ACTION_PHRASES.some(p => inputLowerTrimmed === p || inputLowerTrimmed.startsWith(p));
 
-    if (wordCount <= 5 && conversationHistory.length >= 2 && !isActionPhrase) {
+    // ── Detect conversational/casual messages — these should NOT be enriched ──
+    // Greetings, how-are-you, small talk, thank you, etc.
+    const CONVERSATIONAL_PATTERNS = [
+      /^(hi|hello|hey|salam|assalam|aoa|wa.*alaikum)/i,
+      /^(ap|aap|tum).*(kia|kya|kaisa|kaise|kesa).*(hal|haal|ho|hai|hain)/i,  // "ap ka kia hal ha"
+      /^(kia|kya).*(hal|haal|chal)/i,                                         // "kya hal hai"
+      /^(sab|sub).*(theek|thik|accha|acha|ok|fine|good)/i,                    // "sab theek"
+      /^(thank|shukriya|dhanyawad|jazak|mashallah|masha.allah)/i,
+      /^(how are|how r u|howdy|what'?s up|sup|wassup)/i,
+      /^(theek|thik|accha|acha|bas|chaliye|chalo)\s*$/i,                      // short fillers
+      /^(who are|what are|kaun ho|kya ho|kya kar|kya karte)/i,                // about the bot
+      /^(good|nice|great|awesome|cool|ok|alright|badiya|zabardast|bohat acha)/i,
+      /^(bye|khuda hafiz|allah hafiz|later|see you|phir milte)/i,
+      /^(ha+n?|ji|bilkul|zaroor)\s*$/i,                                       // very short affirmatives without context
+    ];
+    const isConversational = CONVERSATIONAL_PATTERNS.some(p => p.test(inputLowerTrimmed));
+
+    if (isConversational) {
+      console.log(`[Agent] Detected conversational message, skipping enrichment: "${rawInput}"`);
+    }
+
+    if (wordCount <= 5 && conversationHistory.length >= 2 && !isActionPhrase && !isConversational) {
       const lastAssistant = [...conversationHistory].reverse().find(m => m.role === 'assistant');
       const lastUser = [...conversationHistory].reverse().find(m => m.role === 'user');
       if (lastAssistant?.content) {
@@ -408,6 +428,7 @@ Deno.serve(async (req: Request) => {
         url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
         apiKey: geminiKey,
         model: geminiModel,
+        useApiKeyHeader: false, // Gemini uses standard Bearer token on OpenAI endpoint
       });
     }
 
@@ -446,8 +467,9 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 5. Try each LLM provider in order (OpenRouter → Groq → NVIDIA NIM)
-    const MAX_ITERATIONS = 3; // 1=chat, 2=tool-call+response, 3=text-based tool call (Gemma) round-trip
+    // 5. Try each LLM provider in order (Gemini → Groq → NVIDIA NIM)
+    console.log(`[Agent] LLM providers configured: ${llmProviders.map(p => `${p.name} (${p.model})`).join(' → ')} | useApiKeyHeader: ${llmProviders.map(p => !!p.useApiKeyHeader).join(', ')}`);
+    const MAX_ITERATIONS = 5; // Allow multi-step tool calls: intent→tool→result→tool2→final
     const PER_CALL_TIMEOUT_MS = 20_000; // 20s per LLM call — if exceeded, try next provider
     let finalResponse: Record<string, unknown> | null = null;
     let usedProvider = '';
@@ -462,7 +484,7 @@ Deno.serve(async (req: Request) => {
       let providerFailed = false;
       usedProvider = provider.name;
 
-      console.log(`[Agent] Trying LLM provider: ${provider.name} (${provider.model})`);
+      console.log(`[Agent] ━━━ Trying LLM provider: ${provider.name} (${provider.model}) | auth: ${provider.useApiKeyHeader ? 'x-goog-api-key' : 'Bearer'} ━━━`);
 
       while (iteration < MAX_ITERATIONS) {
         iteration++;
@@ -489,7 +511,7 @@ Deno.serve(async (req: Request) => {
               tools: TOOL_DEFINITIONS,
               tool_choice: 'auto',
               temperature: 0.6,
-              max_tokens: 400, // Keep short for free-tier token efficiency
+              max_tokens: 700, // Enough for multi-turn conversation JSON responses
             }),
             signal: controller.signal,
           });
@@ -511,9 +533,11 @@ Deno.serve(async (req: Request) => {
           break;
         }
 
+        console.log(`[Agent] ${provider.name} HTTP status: ${llmRes.status}`);
+
         if (!llmRes.ok) {
           const errText = await llmRes.text();
-          console.error(`[Agent] ${provider.name} API error (${llmRes.status}):`, errText);
+          console.error(`[Agent] ❌ ${provider.name} FAILED (HTTP ${llmRes.status}):\n${errText.substring(0, 1000)}`);
           traces.push({
             node: 'agentNode', step: iteration, action: `${provider.name} API call`,
             input: rawInput.substring(0, 100), output: `Error ${llmRes.status}: ${errText.substring(0, 500)}`,
@@ -527,9 +551,13 @@ Deno.serve(async (req: Request) => {
         const llmData = await llmRes.json();
         const choice = llmData.choices?.[0];
         const assistantMessage = choice?.message;
+        const finishReason = choice?.finish_reason || 'unknown';
+        const usageInfo = llmData.usage ? `tokens: ${llmData.usage.prompt_tokens || '?'}→${llmData.usage.completion_tokens || '?'}` : 'no usage data';
+
+        console.log(`[Agent] ${provider.name} iter=${iteration} | finish=${finishReason} | ${usageInfo} | tool_calls=${assistantMessage?.tool_calls?.length || 0} | content_len=${(assistantMessage?.content || '').length}`);
 
         if (!assistantMessage) {
-          console.error(`[Agent] No message in ${provider.name} response`);
+          console.error(`[Agent] ❌ No message in ${provider.name} response. Raw: ${JSON.stringify(llmData).substring(0, 500)}`);
           providerFailed = true;
           break;
         }
@@ -704,11 +732,12 @@ Deno.serve(async (req: Request) => {
         }
 
         // No tool calls — LLM is done, parse final response
+        console.log(`[Agent] ✅ ${provider.name} (${provider.model}) FINAL response after ${iteration} iteration(s): "${content.substring(0, 200)}"`);
         traces.push({
           node: 'agentResponse', step: iteration, action: `${provider.name} final response`,
           input: rawInput.substring(0, 100),
           output: content.substring(0, 300),
-          reason: `${provider.name} composed response after ${iteration} iteration(s)`,
+          reason: `${provider.name} (${provider.model}) composed response after ${iteration} iteration(s)`,
           status: 'success', duration_ms: Date.now() - t,
         });
 
@@ -885,10 +914,28 @@ Deno.serve(async (req: Request) => {
           suggestedActions: ['Naya service dhundo'],
         };
       } else {
-        finalResponse = {
-          message: `Maaf kijiye, abhi service temporarily unavailable hai 😔 Thori der baad dobara try karein.`,
-          suggestedActions: ['Dobara try karein'],
-        };
+        // ── Conversational fallback via chat.ts (Bug #7 fix) ──
+        // Instead of showing a cold generic error, try to give a warm
+        // Ustad G personality response for conversational messages.
+        console.log(`[Agent] Attempting conversational fallback for: "${rawInput}"`);
+        try {
+          const chatHistory = conversationHistory.slice(-6).map(m => ({
+            role: m.role as 'user' | 'assistant',
+            content: m.content || '',
+          }));
+          const chatResponse = await generateChatResponse(rawInput, chatHistory);
+          finalResponse = {
+            message: chatResponse.message,
+            suggestedActions: chatResponse.suggestedActions || ['AC Technician', 'Electrician', 'Plumber', 'Tutor', 'Beautician', 'Cleaner', 'Carpenter', 'Mechanic', 'Painter'],
+          };
+          console.log(`[Agent] Conversational fallback succeeded: "${chatResponse.message.substring(0, 80)}"`);
+        } catch (chatErr) {
+          console.error(`[Agent] Conversational fallback also failed:`, (chatErr as Error).message);
+          finalResponse = {
+            message: `Maaf kijiye, abhi service temporarily unavailable hai 😔 Thori der baad dobara try karein.`,
+            suggestedActions: ['Dobara try karein'],
+          };
+        }
       }
     }
 
@@ -921,8 +968,21 @@ Deno.serve(async (req: Request) => {
         status: t.status as string,
       })),
       total_duration_ms: Date.now() - startTime,
+      usedProvider, // Which LLM model served this response
       traces,
+      debugInfo: {
+        usedProvider,
+        total_duration_ms: Date.now() - startTime,
+        attempts: traces.filter(t => t.action && typeof t.action === 'string' && t.action.includes('API call')).map(t => ({
+          provider: (t.action as string).replace(' API call', ''),
+          status: t.status,
+          duration_ms: t.duration_ms,
+          error: t.status === 'failure' ? t.output : undefined,
+        })),
+      },
     };
+
+    console.log(`[Agent] ━━━ DONE ━━━ Provider: ${usedProvider} | Duration: ${Date.now() - startTime}ms | Message: "${((finalResponse as Record<string, unknown>).message as string || '').substring(0, 100)}"`);
 
     return jsonResponse(response);
   } catch (e) {
