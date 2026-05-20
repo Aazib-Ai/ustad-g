@@ -74,7 +74,7 @@ export default StyleSheet.create({
   /* AI group */
   aiGroup: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'flex-start',
     maxWidth: '85%',
     gap: spacing.sm,
   },
@@ -83,7 +83,7 @@ export default StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.border,
     alignItems: 'center', justifyContent: 'center',
-    flexShrink: 0, marginBottom: 2,
+    flexShrink: 0, marginTop: 2,
     overflow: 'visible',
   },
   gAvatarOnline: {
@@ -95,20 +95,34 @@ export default StyleSheet.create({
 
   /* Bubbles */
   bubbleWrap: { flex: 1 },
-  bubble: { padding: spacing.ms, borderRadius: 18 },
+  bubble: { padding: spacing.ms },
   aiBubble: {
     backgroundColor: colors.surface,
     borderWidth: 1, borderColor: colors.border,
-    borderBottomLeftRadius: 4,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderBottomRightRadius: 18,
+    borderBottomLeftRadius: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04, shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04, shadowRadius: 8,
     elevation: 2,
   },
   userBubble: {
-    backgroundColor: '#1C1C1E',
-    borderBottomRightRadius: 4,
-    maxWidth: '82%',
+    backgroundColor: '#0B0B0B',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 6,
+    maxWidth: '80%',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08, shadowRadius: 4,
+    elevation: 2,
   },
   aiText: {
     fontSize: 14, color: colors.textPrimary,
@@ -121,6 +135,13 @@ export default StyleSheet.create({
   msgTime: {
     fontSize: 10, color: colors.textTertiary,
     marginTop: 4, fontWeight: '400',
+  },
+
+  /* STANDALONE TIMELINE CARDS WRAPPER */
+  cardsWrap: {
+    marginTop: spacing.sm,
+    gap: spacing.sm,
+    width: '100%',
   },
 
   /* Action button inside AI bubble */
@@ -136,19 +157,44 @@ export default StyleSheet.create({
     fontWeight: '700', fontSize: 13,
   },
 
-  /* Suggestion chips inside bubble — compact pill style */
-  suggestRow: {
-    flexDirection: 'row', flexWrap: 'wrap',
-    marginTop: spacing.sm, gap: 6,
+  /* Merged suggested actions container inside AI speech bubble */
+  bubbleOptionsContainer: {
+    width: '100%',
+  },
+  bubbleOptionsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F7F1E7',
+  },
+  bubbleOptionsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bubbleOptionsTitle: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#8A8A8A',
+    letterSpacing: 0.5,
+  },
+  bubbleSuggestRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
   },
   chip: {
-    paddingVertical: 6, paddingHorizontal: 12,
-    borderRadius: 999, backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.border,
+    paddingVertical: 7, paddingHorizontal: 13,
+    borderRadius: 999, backgroundColor: '#F7F4EC', // Cream background for inverted feel inside white card
+    borderWidth: 1, borderColor: '#EFE5D4',
     flexDirection: 'row', alignItems: 'center', gap: 5,
   },
   chipText: {
-    fontSize: 12, color: colors.textPrimary, fontWeight: '600',
+    fontSize: 11, color: colors.textPrimary, fontWeight: '700',
   },
 
   /* Quick action chips bar above input */
@@ -181,16 +227,23 @@ export default StyleSheet.create({
 
   /* Thinking state */
   thinkingRow: {
-    flexDirection: 'row', alignItems: 'flex-end',
+    flexDirection: 'row', alignItems: 'flex-start',
     gap: spacing.sm, marginBottom: spacing.md,
   },
   thinkingBubble: {
     flexDirection: 'row', alignItems: 'center',
     gap: spacing.sm,
     backgroundColor: colors.surface,
-    borderRadius: 18, borderBottomLeftRadius: 4,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderBottomRightRadius: 18,
+    borderBottomLeftRadius: 6,
     borderWidth: 1, borderColor: colors.border,
-    paddingHorizontal: spacing.md, paddingVertical: 10,
+    paddingHorizontal: 16, paddingVertical: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04, shadowRadius: 8,
+    elevation: 2,
   },
   thinkingText: {
     fontSize: 12, color: colors.textSecondary, fontWeight: '500',

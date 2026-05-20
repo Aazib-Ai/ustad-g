@@ -29,6 +29,7 @@ interface BookingConfirmCardProps {
   verified: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  onShowOtherOptions?: () => void;
   isLoading?: boolean;
 }
 
@@ -44,6 +45,7 @@ export default function BookingConfirmCard({
   verified,
   onConfirm,
   onCancel,
+  onShowOtherOptions,
   isLoading,
 }: BookingConfirmCardProps) {
   const scaleAnim = useRef(new Animated.Value(0.92)).current;
@@ -145,6 +147,18 @@ export default function BookingConfirmCard({
       <Text style={styles.confirmText}>
         Should I confirm this booking?
       </Text>
+
+      {/* Show other options button */}
+      {onShowOtherOptions && (
+        <Pressable
+          style={[styles.otherBtn, isLoading && styles.btnDisabled]}
+          onPress={onShowOtherOptions}
+          disabled={isLoading}
+        >
+          <Feather name="refresh-cw" size={12} color={colors.accentDeep} style={{ marginRight: 6 }} />
+          <Text style={styles.otherBtnText}>Aur options dikhao 🔄</Text>
+        </Pressable>
+      )}
 
       {/* Action buttons */}
       <View style={styles.actionsRow}>
@@ -359,5 +373,21 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.5,
+  },
+  otherBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFDF5',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    borderRadius: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  otherBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.accentDeep,
   },
 });

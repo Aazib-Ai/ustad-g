@@ -120,6 +120,32 @@ const CATEGORY_EMOJI: Record<string, string> = {
   // Subject clarifications (returned after asking "what subject?")
   'Math': '📐', 'Science': '🔬', 'English': '📖', 'Physics': '⚛️',
   'Chemistry': '🧪', 'Urdu': '📜', 'Other': '📝',
+  // AC sub-services
+  'AC Repair': '🔧', 'AC Gas Refill': '💨', 'AC Installation': '🏗️', 'AC Deep Cleaning': '🧼',
+  // Electrician sub-services
+  'Switchboard Installation': '🔌', 'Wiring & Rewiring': '🔌', 'Fan Installation': '💨',
+  'Generator Repair': '⚙️', 'UPS Installation': '🔋', 'LED Installation': '💡', 'Electrical Repair': '⚡',
+  // Plumber sub-services
+  'Pipe Repair': '🔧', 'Tap Installation': '🚰', 'Drain Cleaning': '🪠', 'Geyser Installation': '🔥',
+  'Water Tank Cleaning': '🪣', 'Bathroom Fitting': '🚿', 'Sewage Repair': '🔧',
+  // Tutor sub-services
+  'Mathematics Tutoring': '📐', 'Science Tutoring': '🔬', 'English Language': '📖',
+  'Quran Tutoring': '📿', 'Home Tutoring Package': '🏠',
+  // Beautician sub-services
+  'Bridal Makeup': '👰', 'Facial Treatment': '✨', 'Mehndi Application': '🎨',
+  'Hair Styling': '💇', 'Party Makeup': '💄',
+  // Cleaner sub-services
+  'Deep Home Cleaning': '🏠', 'Kitchen Cleaning': '🍳', 'Office Cleaning': '🏢',
+  'Carpet Cleaning': '🧹', 'Sofa Cleaning': '🛋️',
+  // Carpenter sub-services
+  'Custom Furniture': '🪑', 'Door & Window Repair': '🚪', 'Kitchen Cabinets': '🗄️', 'Wardrobe Installation': '👔',
+  // Mechanic sub-services
+  'Engine Repair': '⚙️', 'Oil Change & Service': '🛢️', 'Brake Service': '🛞', 'Tire Service': '🛞', 'Denting & Painting': '🎨',
+  // Conversational action mapping
+  'Haan confirm karo': '✅', 'Confirm': '✅', 'Confirm Booking': '✅',
+  'Aur options dikhao': '🔄', 'Aur options': '🔄', 'Other Options': '🔄',
+  'View Booking': '📋', 'Naya service dhundo': '🔍', 'Naya service': '🔍',
+  'Dobara try karein': '🔄', 'Cancel': '❌',
 };
 
 const DEFAULT_QUICK_CHIPS: { label: string; icon: FeatherIcon; query: string }[] = [
@@ -260,13 +286,14 @@ export default function AIChatScreen() {
   const TAB_BAR_CLEARANCE = 64 + 16 + insets.bottom;
 
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const [collapsedActions, setCollapsedActions] = useState<Record<string, boolean>>({});
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [thinkingLabel, setThinkingLabel] = useState('Thinking...');
   // Track user's selected location for provider searches
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>();
-  const [expandedDebugMessageId, setExpandedDebugMessageId] = useState<string | null>(null);
+
 
   // ── Dynamic categories from DB (for quick chips only) ──
   const [dynamicCategories, setDynamicCategories] = useState<string[]>(PARSER_CATEGORIES);
@@ -660,376 +687,250 @@ export default function AIChatScreen() {
               <View style={styles.gAvatarOnline} />
             </View>
             <View style={styles.bubbleWrap}>
-              <View style={[styles.bubble, styles.aiBubble, shadows.sm]}>
-                {/* Active LLM Provider Debug Badge */}
-                {item.usedProvider && (() => {
-                  const isExpanded = expandedDebugMessageId === item.id;
-                  const debugInfo = item.debugInfo || {
-                    usedProvider: item.usedProvider,
-                    total_duration_ms: 0,
-                    attempts: [
-                      { provider: item.usedProvider, status: 'success' as const, duration_ms: 0 }
-                    ]
-                  };
-                  return (
-                    <View style={{ width: '100%', alignItems: 'flex-start' }}>
-                      <Pressable
-                        onPress={() => setExpandedDebugMessageId(isExpanded ? null : item.id)}
-                        style={({ pressed }) => ({
-                          alignSelf: 'flex-start',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          backgroundColor: item.usedProvider!.toLowerCase().includes('gemini') ? '#F7F4EC' : '#FFF3E0',
-                          borderWidth: 1,
-                          borderColor: item.usedProvider!.toLowerCase().includes('gemini') ? '#DFFF00' : '#FFE0B2',
-                          borderRadius: 8,
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          marginBottom: 8,
-                          gap: 4,
-                          opacity: pressed ? 0.7 : 1,
-                        })}
-                      >
-                        <Feather
-                          name={item.usedProvider!.toLowerCase().includes('gemini') ? "check-circle" : "alert-circle"}
-                          size={10}
-                          color={item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100"}
-                        />
-                        <Text style={{
-                          fontSize: 10,
-                          fontWeight: '700',
-                          color: item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100",
-                        }}>
-                          {item.usedProvider!.toLowerCase().includes('gemini') ? 'Gemini 2.5' : `${item.usedProvider} (Fallback)`}
-                        </Text>
-                        <Feather
-                          name={isExpanded ? "chevron-up" : "chevron-down"}
-                          size={10}
-                          color={item.usedProvider!.toLowerCase().includes('gemini') ? "#0B0B0B" : "#E65100"}
-                          style={{ marginLeft: 2 }}
-                        />
-                      </Pressable>
+              {/* 1. Speech bubble containing only the text message and the active model badge */}
+              {item.text ? (
+                <View style={[styles.bubble, styles.aiBubble, shadows.sm]}>
 
-                      {isExpanded && (
-                        <View style={{
-                          alignSelf: 'stretch',
-                          marginTop: 2,
-                          marginBottom: 10,
-                          backgroundColor: '#FFFFFF',
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: '#EAE6DB',
-                          padding: 12,
-                        }}>
-                          <Text style={{
-                            fontSize: 11,
-                            fontWeight: '800',
-                            color: '#0B0B0B',
-                            marginBottom: 8,
-                          }}>
-                            🔍 Orchestration Diagnostics
-                          </Text>
-                          
-                          <View style={{ gap: 8 }}>
-                            {/* Row for Model & Latency */}
-                            <View style={{
-                              flexDirection: 'row',
-                              justifyContent: 'space-between',
-                              borderBottomWidth: 1,
-                              borderBottomColor: '#F5F2EB',
-                              paddingBottom: 6,
-                            }}>
-                              <View>
-                                <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600' }}>Active Provider</Text>
-                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0B0B0B', marginTop: 1 }}>{debugInfo.usedProvider}</Text>
-                              </View>
-                              <View style={{ alignItems: 'flex-end' }}>
-                                <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600', textAlign: 'right' }}>Total Latency</Text>
-                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0B0B0B', marginTop: 1, textAlign: 'right' }}>
-                                  {debugInfo.total_duration_ms > 0 ? `${debugInfo.total_duration_ms} ms` : 'N/A'}
-                                </Text>
-                              </View>
-                            </View>
 
-                            {/* Attempts Timeline */}
-                            <View style={{ marginTop: 2 }}>
-                              <Text style={{ fontSize: 9, color: colors.textSecondary, fontWeight: '600', marginBottom: 6 }}>Routing Pipeline</Text>
-                              {debugInfo.attempts.map((attempt, index) => {
-                                const isSuccess = attempt.status === 'success';
-                                return (
-                                  <View key={index} style={{
-                                    flexDirection: 'row',
-                                    alignItems: 'flex-start',
-                                    gap: 6,
-                                    paddingVertical: 4,
-                                    borderLeftWidth: 2,
-                                    borderLeftColor: isSuccess ? '#DFFF00' : '#FFE0B2',
-                                    paddingLeft: 6,
-                                    marginLeft: 2,
-                                    marginBottom: index === debugInfo.attempts.length - 1 ? 0 : 4,
-                                  }}>
-                                    <View style={{ flex: 1 }}>
-                                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <Text style={{ fontSize: 10, fontWeight: '700', color: '#0B0B0B' }}>
-                                          {attempt.provider} API Call
-                                        </Text>
-                                        <Text style={{
-                                          fontSize: 8,
-                                          fontWeight: '700',
-                                          color: isSuccess ? '#2E7D32' : '#C62828',
-                                          backgroundColor: isSuccess ? '#E8F5E9' : '#FFEBEE',
-                                          paddingHorizontal: 4,
-                                          paddingVertical: 1,
-                                          borderRadius: 4,
-                                        }}>
-                                          {isSuccess ? 'SUCCESS' : 'FAILED'}
-                                        </Text>
-                                      </View>
-                                      
-                                      <Text style={{ fontSize: 9, color: colors.textTertiary, marginTop: 1 }}>
-                                        Duration: {attempt.duration_ms > 0 ? `${attempt.duration_ms} ms` : 'N/A'}
-                                      </Text>
-                                      
-                                      {attempt.error && (
-                                        <View style={{
-                                          marginTop: 4,
-                                          padding: 6,
-                                          backgroundColor: '#FFF8F6',
-                                          borderRadius: 6,
-                                          borderWidth: 1,
-                                          borderColor: '#FFEBEE',
-                                        }}>
-                                          <Text style={{ fontSize: 8, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace', color: '#C62828' }}>
-                                            {attempt.error}
-                                          </Text>
-                                        </View>
-                                      )}
-                                    </View>
-                                  </View>
-                                );
-                              })}
-                            </View>
+                  <Text style={styles.aiText}>{renderMarkdownText(item.text, styles.aiText)}</Text>
+
+                  {item.suggestedActions && item.suggestedActions.length > 0 && !item.bookingConfirm && (() => {
+                    const isCollapsed = !!collapsedActions[item.id];
+                    return (
+                      <View style={styles.bubbleOptionsContainer}>
+                        <Pressable
+                          style={styles.bubbleOptionsHeader}
+                          onPress={() => setCollapsedActions(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
+                        >
+                          <View style={styles.bubbleOptionsLeft}>
+                            <Feather name="compass" size={11} color="#8A8A8A" />
+                            <Text style={styles.bubbleOptionsTitle}>QUICK OPTIONS</Text>
                           </View>
+                          <Feather name={isCollapsed ? "chevron-down" : "chevron-up"} size={14} color="#8A8A8A" />
+                        </Pressable>
+                        {!isCollapsed && (
+                          <View style={styles.bubbleSuggestRow}>
+                            {item.suggestedActions.map((a, i) => (
+                              <Pressable
+                                key={i}
+                                style={({ pressed }) => [
+                                  styles.chip,
+                                  { opacity: pressed ? 0.75 : 1 }
+                                ]}
+                                onPress={() => handleSend(a)}
+                              >
+                                {CATEGORY_EMOJI[a] && (
+                                  <Text style={{ fontSize: 13 }}>{CATEGORY_EMOJI[a]}</Text>
+                                )}
+                                <Text style={styles.chipText}>{a}</Text>
+                              </Pressable>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })()}
+                </View>
+              ) : null}
+
+              {/* 2. Standalone Timeline Cards (floated outside speech bubbles directly on the cream background) */}
+              {(item.traceSteps || item.agentSteps || item.isLoading || item.bookingConfirm || item.bookingSuccess || item.userBookings || item.isEmpty || item.cancelledBooking || item.providers || item.action?.type === 'view_providers') && (
+                <View style={[styles.cardsWrap, !item.text && { marginTop: 0 }]}>
+                  {/* Trace logs */}
+                  {item.traceSteps && item.traceSteps.length > 0 && (
+                    <AgentTraceLog steps={item.traceSteps} />
+                  )}
+
+                  {/* Animated Agent Progress Panel */}
+                  {item.agentSteps && item.agentSteps.length > 0 && (
+                    <AgentProgressPanel
+                      steps={item.agentSteps}
+                      entities={item.detectedEntities}
+                    />
+                  )}
+
+                  {/* Loading skeleton cards */}
+                  {item.isLoading && (
+                    <View style={{ gap: 8 }}>
+                      <SkeletonProviderCard index={0} />
+                      <SkeletonProviderCard index={1} />
+                    </View>
+                  )}
+
+                  {/* Booking Confirmation Card */}
+                  {item.bookingConfirm && (
+                    <BookingConfirmCard
+                      providerName={item.bookingConfirm.providerName}
+                      serviceType={item.bookingConfirm.serviceType}
+                      location={item.bookingConfirm.location}
+                      time={item.bookingConfirm.time}
+                      rating={item.bookingConfirm.rating}
+                      distance={item.bookingConfirm.distance}
+                      priceMin={item.bookingConfirm.priceMin}
+                      priceMax={item.bookingConfirm.priceMax}
+                      verified={item.bookingConfirm.verified}
+                      onConfirm={() => {
+                        const confirmData = item.bookingConfirm;
+                        if (confirmData?.providerId && confirmData?.slotId) {
+                          handleSend(`__CONFIRM_BOOKING__:${confirmData.providerId}:${confirmData.slotId}:${confirmData.serviceType}:${confirmData.time}:${confirmData.location}`);
+                        } else {
+                          handleSend('Haan confirm karo');
+                        }
+                      }}
+                      onCancel={() => handleSend('Cancel karo')}
+                      onShowOtherOptions={() => handleSend('Aur options dikhao')}
+                      isLoading={isSending}
+                    />
+                  )}
+
+                  {/* Booking Success Card */}
+                  {item.bookingSuccess && (
+                    <BookingSuccessCard
+                      providerName={item.bookingSuccess.providerName}
+                      serviceType={item.bookingSuccess.serviceType}
+                      location={item.bookingSuccess.location}
+                      time={item.bookingSuccess.time}
+                      bookingCode={item.bookingSuccess.bookingCode}
+                      status={item.bookingSuccess.status}
+                      onViewBooking={item.bookingSuccess.bookingId ? () => router.push({
+                        pathname: '/booking-detail',
+                        params: { bookingId: item.bookingSuccess!.bookingId },
+                      }) : undefined}
+                    />
+                  )}
+
+                  {/* User Booking History Cards */}
+                  {item.userBookings && item.userBookings.length > 0 && (
+                    <View style={{ gap: 8 }}>
+                      {item.userBookings.map((b) => {
+                        const fmtTime = (t: string) => {
+                          if (!t) return '';
+                          const [h, m] = t.split(':').map(Number);
+                          const ampm = h >= 12 ? 'PM' : 'AM';
+                          return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+                        };
+                        return (
+                          <BookingCard
+                            key={b.id}
+                            providerName={b.providers?.business_name || 'Provider'}
+                            serviceName={b.service_category}
+                            date={b.booking_date}
+                            time={b.start_time ? fmtTime(b.start_time) : ''}
+                            area={b.location_text || b.providers?.area || ''}
+                            bookingCode={b.booking_code}
+                            status={(b.status as 'confirmed' | 'pending' | 'completed' | 'cancelled') || 'pending'}
+                            onViewDetails={() => router.push({
+                              pathname: '/booking-detail',
+                              params: { bookingId: b.id },
+                            })}
+                            onTrace={() => router.push({
+                              pathname: '/agent-trace',
+                              params: { bookingId: b.id },
+                            })}
+                          />
+                        );
+                      })}
+                      {item.userBookings.some(b => b.status === 'confirmed') && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, paddingTop: 4 }}>
+                          <Feather name="info" size={12} color={colors.textTertiary} />
+                          <Text style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}>
+                            Cancel karne ke liye booking code likh kar "cancel karo" bolein
+                          </Text>
                         </View>
                       )}
                     </View>
-                  );
-                })()}
+                  )}
 
-                {/* Trace logs */}
-                {item.traceSteps && item.traceSteps.length > 0 && (
-                  <View style={{ marginBottom: 10 }}>
-                    <AgentTraceLog steps={item.traceSteps} />
-                  </View>
-                )}
-
-                {/* Animated Agent Progress Panel */}
-                {item.agentSteps && item.agentSteps.length > 0 && (
-                  <AgentProgressPanel
-                    steps={item.agentSteps}
-                    entities={item.detectedEntities}
-                  />
-                )}
-
-                {/* Loading skeleton cards */}
-                {item.isLoading && (
-                  <View style={{ marginTop: 8 }}>
-                    <SkeletonProviderCard index={0} />
-                    <SkeletonProviderCard index={1} />
-                  </View>
-                )}
-
-                {item.text ? <Text style={styles.aiText}>{renderMarkdownText(item.text, styles.aiText)}</Text> : null}
-
-                {/* Booking Confirmation Card */}
-                {item.bookingConfirm && (
-                  <BookingConfirmCard
-                    providerName={item.bookingConfirm.providerName}
-                    serviceType={item.bookingConfirm.serviceType}
-                    location={item.bookingConfirm.location}
-                    time={item.bookingConfirm.time}
-                    rating={item.bookingConfirm.rating}
-                    distance={item.bookingConfirm.distance}
-                    priceMin={item.bookingConfirm.priceMin}
-                    priceMax={item.bookingConfirm.priceMax}
-                    verified={item.bookingConfirm.verified}
-                    onConfirm={() => {
-                      // Find this booking's provider/slot data and send structured confirm
-                      const confirmData = item.bookingConfirm;
-                      if (confirmData?.providerId && confirmData?.slotId) {
-                        handleSend(`__CONFIRM_BOOKING__:${confirmData.providerId}:${confirmData.slotId}:${confirmData.serviceType}:${confirmData.time}:${confirmData.location}`);
-                      } else {
-                        handleSend('Haan confirm karo');
-                      }
-                    }}
-                    onCancel={() => handleSend('Cancel karo')}
-                    isLoading={isSending}
-                  />
-                )}
-
-                {/* Booking Success Card */}
-                {item.bookingSuccess && (
-                  <BookingSuccessCard
-                    providerName={item.bookingSuccess.providerName}
-                    serviceType={item.bookingSuccess.serviceType}
-                    location={item.bookingSuccess.location}
-                    time={item.bookingSuccess.time}
-                    bookingCode={item.bookingSuccess.bookingCode}
-                    status={item.bookingSuccess.status}
-                    onViewBooking={item.bookingSuccess.bookingId ? () => router.push({
-                      pathname: '/booking-detail',
-                      params: { bookingId: item.bookingSuccess!.bookingId },
-                    }) : undefined}
-                  />
-                )}
-
-                {/* User Booking History Cards */}
-                {item.userBookings && item.userBookings.length > 0 && (
-                  <View style={{ marginTop: 8, gap: 8 }}>
-                    {item.userBookings.map((b) => {
-                      const fmtTime = (t: string) => {
-                        if (!t) return '';
-                        const [h, m] = t.split(':').map(Number);
-                        const ampm = h >= 12 ? 'PM' : 'AM';
-                        return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
-                      };
-                      return (
-                        <BookingCard
-                          key={b.id}
-                          providerName={b.providers?.business_name || 'Provider'}
-                          serviceName={b.service_category}
-                          date={b.booking_date}
-                          time={b.start_time ? fmtTime(b.start_time) : ''}
-                          area={b.location_text || b.providers?.area || ''}
-                          bookingCode={b.booking_code}
-                          status={(b.status as 'confirmed' | 'pending' | 'completed' | 'cancelled') || 'pending'}
-                          onViewDetails={() => router.push({
-                            pathname: '/booking-detail',
-                            params: { bookingId: b.id },
-                          })}
-                          onTrace={() => router.push({
-                            pathname: '/agent-trace',
-                            params: { bookingId: b.id },
-                          })}
-                        />
-                      );
-                    })}
-                    {/* Cancel action hint for confirmed bookings */}
-                    {item.userBookings.some(b => b.status === 'confirmed') && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, paddingTop: 4 }}>
-                        <Feather name="info" size={12} color={colors.textTertiary} />
-                        <Text style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}>
-                          Cancel karne ke liye booking code likh kar "cancel karo" bolein
-                        </Text>
+                  {/* Empty state */}
+                  {item.isEmpty && (
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIcon}>
+                        <Feather name="map-pin" size={22} color={colors.accent} />
                       </View>
-                    )}
-                  </View>
-                )}
-
-                {/* Empty state */}
-                {item.isEmpty && (
-                  <View style={styles.emptyCard}>
-                    <View style={styles.emptyIcon}>
-                      <Feather name="map-pin" size={22} color={colors.accent} />
-                    </View>
-                    <Text style={styles.emptyTitle}>No Providers Available</Text>
-                    <Text style={styles.emptyText}>
-                      We couldn't find providers in this area right now. Try a nearby area or different service.
-                    </Text>
-                  </View>
-                )}
-
-                {/* Cancelled Booking Result */}
-                {item.cancelledBooking && (
-                  <View style={{
-                    marginTop: 10, padding: 16, borderRadius: 16,
-                    backgroundColor: '#FFF3F0', borderWidth: 1, borderColor: '#FFCDD2',
-                  }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                      <View style={{
-                        width: 36, height: 36, borderRadius: 18,
-                        backgroundColor: '#FFEBEE', alignItems: 'center', justifyContent: 'center',
-                      }}>
-                        <Feather name="x-circle" size={20} color="#C62828" />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 14, fontWeight: '700', color: '#C62828' }}>Booking Cancelled</Text>
-                        <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 1 }}>
-                          {item.cancelledBooking.service_category} — {item.cancelledBooking.provider_name}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Feather name="hash" size={12} color={colors.textTertiary} />
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textTertiary }}>
-                        {item.cancelledBooking.booking_code}
+                      <Text style={styles.emptyTitle}>No Providers Available</Text>
+                      <Text style={styles.emptyText}>
+                        We couldn't find providers in this area right now. Try a nearby area or different service.
                       </Text>
                     </View>
-                  </View>
-                )}
+                  )}
 
-                {/* Provider cards */}
-                {item.providers && item.providers.length > 0 && (
-                  <View>
-                    {item.providers.map((p, i) => (
-                      <ChatProviderCard
-                        key={p.id}
-                        rank={i + 1}
-                        businessName={p.business_name}
-                        rating={p.rating}
-                        trustScore={p.trust_score}
-                        distance={p.distance_text}
-                        area={p.area}
-                        completedJobs={p.completed_jobs}
-                        responseTime={p.response_time_minutes}
-                        priceMin={p.price_min}
-                        priceMax={p.price_max}
-                        verified={p.verified}
-                        available={p.available_slots?.length > 0}
-                        recommended={i === 0}
-                        onViewProfile={() => router.push({
-                          pathname: '/provider-detail',
-                          params: { provider: JSON.stringify(p) },
-                        })}
-                        onBook={() => handleSend(`${p.business_name} ko book karo`)}
-                      />
-                    ))}
-                  </View>
-                )}
+                  {/* Cancelled Booking Result */}
+                  {item.cancelledBooking && (
+                    <View style={{
+                      padding: 16, borderRadius: 16,
+                      backgroundColor: '#FFF3F0', borderWidth: 1, borderColor: '#FFCDD2',
+                    }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                        <View style={{
+                          width: 36, height: 36, borderRadius: 18,
+                          backgroundColor: '#FFEBEE', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          <Feather name="x-circle" size={20} color="#C62828" />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 14, fontWeight: '700', color: '#C62828' }}>Booking Cancelled</Text>
+                          <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 1 }}>
+                            {item.cancelledBooking.service_category} — {item.cancelledBooking.provider_name}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Feather name="hash" size={12} color={colors.textTertiary} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textTertiary }}>
+                          {item.cancelledBooking.booking_code}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
 
-                {/* View all providers */}
-                {item.action?.type === 'view_providers' && (
-                  <Pressable
-                    style={styles.actionBtn}
-                    onPress={() => router.push({
-                      pathname: '/provider-matching',
-                      params: {
-                        providers: item.action!.providers,
-                        sessionId: item.action!.sessionId,
-                        intent: item.action!.intent,
-                      },
-                    })}
-                  >
-                    <Text style={styles.actionBtnText}>View All Matched Providers</Text>
-                    <Feather name="arrow-right" size={14} color={colors.primary} />
-                  </Pressable>
-                )}
+                  {/* Provider cards */}
+                  {item.providers && item.providers.length > 0 && (
+                    <View style={{ gap: 2 }}>
+                      {item.providers.map((p, i) => (
+                        <ChatProviderCard
+                          key={p.id}
+                          rank={i + 1}
+                          businessName={p.business_name}
+                          rating={p.rating}
+                          trustScore={p.trust_score}
+                          distance={p.distance_text}
+                          area={p.area}
+                          completedJobs={p.completed_jobs}
+                          responseTime={p.response_time_minutes}
+                          priceMin={p.price_min}
+                          priceMax={p.price_max}
+                          verified={p.verified}
+                          available={p.available_slots?.length > 0}
+                          recommended={i === 0}
+                          onViewProfile={() => router.push({
+                            pathname: '/provider-detail',
+                            params: { provider: JSON.stringify(p) },
+                          })}
+                          onBook={() => handleSend(`${p.business_name} ko book karo`)}
+                        />
+                      ))}
+                    </View>
+                  )}
 
-                {/* Suggested actions */}
-                {item.suggestedActions && item.suggestedActions.length > 0 && (
-                  <View style={styles.suggestRow}>
-                    {item.suggestedActions.map((a, i) => (
-                      <Pressable key={i} style={styles.chip} onPress={() => handleSend(a)}>
-                        {CATEGORY_EMOJI[a] && (
-                          <Text style={{ fontSize: 14 }}>{CATEGORY_EMOJI[a]}</Text>
-                        )}
-                        <Text style={styles.chipText}>{a}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-              </View>
-              <Text style={styles.msgTime}>{formatTime(item.timestamp)}</Text>
+                  {/* View all providers */}
+                  {item.action?.type === 'view_providers' && (
+                    <Pressable
+                      style={styles.actionBtn}
+                      onPress={() => router.push({
+                        pathname: '/provider-matching',
+                        params: {
+                          providers: item.action!.providers,
+                          sessionId: item.action!.sessionId,
+                          intent: item.action!.intent,
+                        },
+                      })}
+                    >
+                      <Text style={styles.actionBtnText}>View All Matched Providers</Text>
+                      <Feather name="arrow-right" size={14} color={colors.primary} />
+                    </Pressable>
+                  )}
+                </View>
+              )}
             </View>
           </View>
         )}

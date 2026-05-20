@@ -343,6 +343,8 @@ Deno.serve(async (req: Request) => {
 
         // ── Check if last assistant message was asking about subject (tutor flow) ──
         const isSubjectQuestion = lastMsg.includes('subject') || lastMsg.includes('kaunsa') || lastMsg.includes('which') || lastMsg.includes('what subject');
+        // Check if last assistant message was asking about sub-services / specific problem
+        const isSubServiceQuestion = lastMsg.includes('masla') || lastMsg.includes('problem') || lastMsg.includes('sub-service') || lastMsg.includes('kaunsi service') || lastMsg.includes('kya masla') || lastMsg.includes('kya zaroorat');
         // Check if last assistant message was asking about location
         const isLocationQuestion = lastMsg.includes('area') || lastMsg.includes('location') || lastMsg.includes('kidhar') || lastMsg.includes('kahan') || lastMsg.includes('which area') || lastMsg.includes('kis area');
         // Check if last assistant message was asking about time
@@ -363,23 +365,32 @@ Deno.serve(async (req: Request) => {
             console.log(`[Agent] Enriched denial: ${conversationServiceType}`);
           }
         }
-        // ── PRIORITY 2: Subject clarification for tutor flow ──
+        // ── PRIORITY 2: Sub-service selection — user clicked a sub-service chip ──
+        // When the last assistant message asked "kya masla hai?" and user picks a sub-service,
+        // enrich the input so the LLM knows to search with that sub-service filter.
+        else if (isSubServiceQuestion && conversationServiceType && !isConfirmation) {
+          const loc = userContext?.city || '';
+          const area = userContext?.area || '';
+          userContent = `I need ${conversationServiceType} for ${rawInput}. Search ${conversationServiceType} providers with sub_service="${rawInput}"${loc ? ` in ${area ? area + ', ' : ''}${loc}` : ''}`;
+          console.log(`[Agent] Enriched sub-service selection: "${rawInput}" for ${conversationServiceType}`);
+        }
+        // ── PRIORITY 3: Subject clarification for tutor flow ──
         else if (isSubjectQuestion && isTutorContext) {
           const loc = userContext?.city || '';
           const area = userContext?.area || '';
           userContent = `Search Tutor for ${rawInput}${loc ? ` in ${area ? area + ', ' : ''}${loc}` : ''}`;
           console.log(`[Agent] Enriched subject: ${rawInput} tutor`);
         }
-        // ── PRIORITY 3: Location answer ──
+        // ── PRIORITY 4: Location answer ──
         else if (isLocationQuestion) {
           userContent = conversationServiceType ? `Search ${conversationServiceType} in ${rawInput}` : `My area: ${rawInput}`;
           console.log(`[Agent] Enriched location: ${rawInput}`);
         }
-        // ── PRIORITY 4: Time answer ──
+        // ── PRIORITY 5: Time answer ──
         else if (isTimeQuestion) {
           userContent = `I need the service ${rawInput} [This is my answer to your question about timing]`;
         }
-        // ── PRIORITY 5: General short answer with service context ──
+        // ── PRIORITY 6: General short answer with service context ──
         else if (isConfirmation && conversationServiceType) {
           // User confirmed something and we have a service context — trigger search
           if (isPositiveConfirm) {
@@ -391,7 +402,7 @@ Deno.serve(async (req: Request) => {
             userContent = `No. Show other services.`;
           }
         }
-        // ── PRIORITY 6: Generic short answer ──
+        // ── PRIORITY 7: Generic short answer ──
         else {
           userContent = `${rawInput} [answer to your last question]`;
         }
@@ -415,21 +426,58 @@ Deno.serve(async (req: Request) => {
       console.log(`  [${mi}] role=${m.role} | ${preview}`);
     }
 
-    // 4. LLM Provider Configuration (Gemini via Vertex AI → Groq → NVIDIA NIM → deterministic fallback)
-    // Google Gemini via Vertex AI as primary (uses GCP hackathon credits), others as fallbacks
+    // 4. LLM Provider Configuration (Gemini Primary → Gemini Secondary → Groq → NVIDIA NIM → deterministic fallback)
+    // Primary: Google Gemini via OpenAI-compatible endpoint, others as fallbacks
     const llmProviders: { name: string; url: string; apiKey: string; model: string; extraHeaders?: Record<string, string>; useApiKeyHeader?: boolean }[] = [];
 
-    // Primary: Google Gemini via OpenAI-compatible endpoint (direct API key, no GCP project needed)
     const geminiKey = Deno.env.get('GEMINI_API_KEY');
     const geminiModel = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash-lite';
     if (geminiKey) {
+      // Primary Gemini model configuration
+      let primaryPrettyName = 'Gemini';
+      if (geminiModel.includes('2.5-flash-lite')) {
+        primaryPrettyName = 'Gemini 2.5 Flash Lite';
+      } else if (geminiModel.includes('2.5-flash')) {
+        primaryPrettyName = 'Gemini 2.5 Flash';
+      } else if (geminiModel.includes('3.5-flash')) {
+        primaryPrettyName = 'Gemini 3.5 Flash';
+      } else if (geminiModel.includes('3.1-flash-lite')) {
+        primaryPrettyName = 'Gemini 3.1 Flash Lite';
+      } else {
+        primaryPrettyName = `Gemini (${geminiModel})`;
+      }
+
       llmProviders.push({
-        name: 'Gemini',
+        name: primaryPrettyName,
         url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
         apiKey: geminiKey,
         model: geminiModel,
         useApiKeyHeader: false, // Gemini uses standard Bearer token on OpenAI endpoint
       });
+
+      // Secondary Gemini model: Gemini 3.1 Flash Lite (flashlight)
+      // If the primary model is already set to Gemini 3.1 Flash Lite, fall back to 2.5-flash-lite as secondary.
+      const secondaryModel = geminiModel === 'gemini-3.1-flash-lite' ? 'gemini-2.5-flash-lite' : 'gemini-3.1-flash-lite';
+      const secondaryPrettyName = secondaryModel === 'gemini-3.1-flash-lite' ? 'Gemini 3.1 Flash Lite (flashlight)' : 'Gemini 2.5 Flash Lite';
+
+      llmProviders.push({
+        name: secondaryPrettyName,
+        url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+        apiKey: geminiKey,
+        model: secondaryModel,
+        useApiKeyHeader: false, // Gemini uses standard Bearer token on OpenAI endpoint
+      });
+
+      // Add working Gemini 2.5 Flash Lite as a tertiary fallback if it is not already the primary or secondary
+      if (geminiModel !== 'gemini-2.5-flash-lite' && secondaryModel !== 'gemini-2.5-flash-lite') {
+        llmProviders.push({
+          name: 'Gemini 2.5 Flash Lite',
+          url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+          apiKey: geminiKey,
+          model: 'gemini-2.5-flash-lite',
+          useApiKeyHeader: false,
+        });
+      }
     }
 
     // Fallback 1: Groq
@@ -470,12 +518,13 @@ Deno.serve(async (req: Request) => {
     // 5. Try each LLM provider in order (Gemini → Groq → NVIDIA NIM)
     console.log(`[Agent] LLM providers configured: ${llmProviders.map(p => `${p.name} (${p.model})`).join(' → ')} | useApiKeyHeader: ${llmProviders.map(p => !!p.useApiKeyHeader).join(', ')}`);
     const MAX_ITERATIONS = 5; // Allow multi-step tool calls: intent→tool→result→tool2→final
-    const PER_CALL_TIMEOUT_MS = 20_000; // 20s per LLM call — if exceeded, try next provider
+    const PER_CALL_TIMEOUT_MS = 10_000; // 10s per LLM call — if exceeded, try next provider
     let finalResponse: Record<string, unknown> | null = null;
     let usedProvider = '';
     let capturedProviders: Record<string, unknown>[] | null = null; // Capture search_providers results for structured UI
     let capturedBookings: Record<string, unknown>[] | null = null; // Capture get_user_bookings results for booking cards
     let capturedCancelledBooking: Record<string, unknown> | null = null; // Capture cancel_booking result
+    let capturedSubServices: { service_type: string; sub_services: { name: string; description: string; avg_price: number }[] } | null = null; // Capture get_provider_services results
 
     for (const provider of llmProviders) {
       // Reset messages for each provider attempt (keep system + history + user message)
@@ -549,6 +598,19 @@ Deno.serve(async (req: Request) => {
         }
 
         const llmData = await llmRes.json();
+        
+        // Add a temporary debug trace to inspect the raw Gemini exchange
+        traces.push({
+          node: 'agentNodeDebug',
+          step: iteration,
+          action: `Gemini Exchange Debug`,
+          input: JSON.stringify(providerMessages),
+          output: JSON.stringify(llmData),
+          reason: `Inspect raw messages and Gemini response in Edge Function`,
+          status: 'success',
+          duration_ms: Date.now() - t,
+        });
+
         const choice = llmData.choices?.[0];
         const assistantMessage = choice?.message;
         const finishReason = choice?.finish_reason || 'unknown';
@@ -558,6 +620,22 @@ Deno.serve(async (req: Request) => {
 
         if (!assistantMessage) {
           console.error(`[Agent] ❌ No message in ${provider.name} response. Raw: ${JSON.stringify(llmData).substring(0, 500)}`);
+          providerFailed = true;
+          break;
+        }
+
+        // Check for empty response (glitch in some model endpoints where they return empty completion)
+        const assistantContent = assistantMessage.content || '';
+        const toolCalls = assistantMessage.tool_calls || [];
+        const hasText = assistantContent.trim().length > 0;
+        const hasTools = toolCalls.length > 0;
+
+        // Gemma/text-based function call detection
+        const emptyFnCallMatch = assistantContent.match(/<function=(\w+)>([\s\S]*?)<\/function>/);
+        const hasTextTools = !!emptyFnCallMatch;
+
+        if (!hasText && !hasTools && !hasTextTools) {
+          console.error(`[Agent] ❌ Empty assistant response from ${provider.name} (no text and no tools). Treating as provider failure.`);
           providerFailed = true;
           break;
         }
@@ -591,6 +669,16 @@ Deno.serve(async (req: Request) => {
             if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
               capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
               console.log(`[Agent] Captured ${capturedProviders.length} providers for structured UI`);
+            }
+
+            // Capture get_provider_services results for sub-service chips
+            if (toolName === 'get_provider_services' && (toolResult as Record<string, unknown>).success) {
+              const tr = toolResult as Record<string, unknown>;
+              capturedSubServices = {
+                service_type: tr.service_type as string,
+                sub_services: (tr.sub_services as { name: string; description: string; avg_price: number }[]) || [],
+              };
+              console.log(`[Agent] Captured ${capturedSubServices.sub_services.length} sub-services for ${capturedSubServices.service_type}`);
             }
 
             // Capture get_user_bookings results for booking cards
@@ -637,6 +725,15 @@ Deno.serve(async (req: Request) => {
               toolContent = JSON.stringify({
                 success: tr.success,
                 summary: cb ? `Booking ${cb.booking_code} cancelled successfully (${cb.service_category} — ${cb.provider_name})` : (tr.error || 'Cancellation failed'),
+              });
+            } else if (toolName === 'get_provider_services') {
+              // Send sub-service names to LLM so it can include them in suggestedActions
+              const subSvcs = (tr.sub_services as { name: string }[]) || [];
+              toolContent = JSON.stringify({
+                success: tr.success,
+                service_type: tr.service_type,
+                sub_services: subSvcs.map(s => s.name),
+                total: tr.total,
               });
             } else if (toolName === 'geocode_location') {
               toolContent = JSON.stringify({ success: tr.success, summary: `Resolved to ${tr.formatted_address || 'unknown location'}` });
@@ -698,6 +795,14 @@ Deno.serve(async (req: Request) => {
           // Capture results for mobile app (same as native tool-calling path)
           if (toolName === 'search_providers' && (toolResult as Record<string, unknown>).success) {
             capturedProviders = (toolResult as Record<string, unknown>).providers as Record<string, unknown>[];
+          }
+          if (toolName === 'get_provider_services' && (toolResult as Record<string, unknown>).success) {
+            const trCapture = toolResult as Record<string, unknown>;
+            capturedSubServices = {
+              service_type: trCapture.service_type as string,
+              sub_services: (trCapture.sub_services as { name: string; description: string; avg_price: number }[]) || [],
+            };
+            console.log(`[Agent] (text-path) Captured ${capturedSubServices.sub_services.length} sub-services for ${capturedSubServices.service_type}`);
           }
           if (toolName === 'get_user_bookings' && (toolResult as Record<string, unknown>).success) {
             capturedBookings = (toolResult as Record<string, unknown>).bookings as Record<string, unknown>[];
@@ -879,6 +984,20 @@ Deno.serve(async (req: Request) => {
             console.log(`[Agent] Agentic flow: selected #${selectedIdx + 1} "${top.business_name}" (${top.rating}★, ${top.distance_text})${isAskingMore ? ' [user asked for more]' : ''}`);
           }
         }
+
+        // ── AGENTIC FLOW: Force-inject sub-services into suggestedActions ──
+        // When LLM called get_provider_services but forgot to include sub-service names
+        // in its response, inject them server-side to guarantee they appear as chips.
+        if (capturedSubServices && capturedSubServices.sub_services.length > 0 && !capturedProviders) {
+          const subNames = capturedSubServices.sub_services.map(s => s.name);
+          const currentActions = (finalResponse as Record<string, unknown>).suggestedActions as string[] || [];
+          const hasSubServices = subNames.some(n => currentActions.includes(n));
+          if (!hasSubServices) {
+            (finalResponse as Record<string, unknown>).suggestedActions = subNames;
+            console.log(`[Agent] Injected ${subNames.length} sub-service names into suggestedActions: ${subNames.join(', ')}`);
+          }
+        }
+
         break;
       }
 
