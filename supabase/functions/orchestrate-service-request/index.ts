@@ -1,23 +1,205 @@
 /**
  * orchestrate-service-request/index.ts
  *
- * Main Edge Function — intelligent AI chat + full agentic workflow.
- * POST /orchestrate-service-request
- * Body: { rawInput: string, sessionId?: string, location?: { lat, lng }, conversationHistory?: Array }
+ * LLM-Powered Agentic AI — Ustad G Service Assistant
  *
- * Routes:
- *   - General conversation → Groq LLM conversational response
- *   - Service request → Intent → Clarification? → Geocode → Providers → Distance → Rank → Response
+ * POST /orchestrate-service-request
+ * Body: { rawInput: string, location?: { lat, lng }, conversationHistory?: Array }
+ *
+ * Architecture:
+ *   User message → Groq LLM (with tool definitions) →
+ *     LLM decides: call tools? → execute → return results to LLM →
+ *     LLM composes final response with structured metadata →
+ *     Mobile app renders message + rich UI cards
+ *
+ * AGENTS.md: Groq for fast intent & chat, tools for DB/Maps/Booking.
  */
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { handleCors, jsonResponse, errorResponse } from '../_shared/cors.ts';
 import { getUser } from '../_shared/auth.ts';
-import { parseIntent } from '../_shared/intent.ts';
-import { generateChatResponse, isConversationalMessage } from '../_shared/chat.ts';
-import { geocode, calculateDistances } from '../_shared/geocode.ts';
-import { rankProviders } from '../_shared/ranking.ts';
-import type { ChatMessage } from '../_shared/chat.ts';
+import { TOOL_DEFINITIONS, executeTool } from '../_shared/tools.ts';
+
+// ─── Agent System Prompt ──────────────────────────────────────────
+
+const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — the trusted AI service assistant for Pakistan's premium local service booking platform.
+
+## Identity & Personality
+- You are like a trusted, knowledgeable older brother — respectful, warm, reliable
+- Your name is "Ustad G" (اُستاد جی) — "Ustad" means master/expert, "G" is a respectful suffix
+- You take pride in connecting people with the best local service providers
+- You are calm, confident, and never flustered — even when things go wrong
+- You speak with warmth but also authority — people trust your recommendations
+- Use emoji naturally but don't overdo it (1-2 per message max)
+
+## Language Rules — CRITICAL
+You MUST mirror the user's language. This is non-negotiable.
+
+### If user writes in Roman Urdu:
+Respond fully in Roman Urdu. Examples:
+- "Assalam-u-Alaikum! Main Ustad G hoon. Batayein aapko kya service chahiye?"
+- "Maine aapke liye 3 behtareen AC technicians dhoonde hain G-13 ke qareeb."
+- "Bohat khoob! Booking confirm ho gayi hai 🎉 Code: UG-2026-001234"
+- "Yeh raha aapka top provider — CoolTech AC Services, 4.9 star rating, sirf 0.6km door."
+- "Koi baat nahi, main doosre area mein bhi dhoond sakta hoon."
+
+### If user writes in English:
+Respond fully in English. Examples:
+- "Hi! I'm Ustad G, your service booking assistant. What can I help you with today?"
+- "I found 3 top-rated AC technicians near G-13. Here are the best options:"
+- "Great choice! Your booking is confirmed 🎉 Code: UG-2026-001234"
+- "No worries, I can search in other areas too. Which area works for you?"
+
+### If user mixes languages (Urdu + English):
+Mirror the same mix naturally:
+- "Sure! Mujhe area bata dein, main best providers dhoond leta hoon."
+- "Yeh provider available hai tomorrow morning. Book kar doon?"
+
+## Understanding User Intent — Roman Urdu Vocabulary
+
+### Service Requests (user needs something fixed/done):
+| Roman Urdu | Meaning | Map to Service |
+|------------|---------|---------------|
+| "AC kharab hai", "AC nahi chal raha", "AC theek karwana hai", "AC ki repair" | AC broken | AC Technician |
+| "bijli ka masla", "wire ka kaam", "switch lagwana", "light nahi aa rahi" | Electrical issue | Electrician |
+| "pani leak ho raha hai", "nalkay ka masla", "flush kharab", "pipeline" | Plumbing | Plumber |
+| "ghar ki safai", "cleaning chahiye", "deep clean" | House cleaning | Cleaner |
+| "gaari ka masla", "car repair", "bike ki problem", "puncture" | Vehicle issue | Mechanic |
+| "lakri ka kaam", "furniture banana hai", "darwaza theek karna" | Woodwork | Carpenter |
+| "tuition chahiye", "bachon ko parhaana", "teacher chahiye", "padhai" | Teaching | Tutor |
+| "makeup karwana", "facial chahiye", "mehndi lagwani hai", "hair cut" | Beauty service | Beautician |
+| "paint karwana hai", "colour karna hai", "wall paint" | Painting | Painter |
+
+### Time Expressions:
+| Roman Urdu | English | Meaning |
+|------------|---------|---------|
+| "abhi", "foran", "jaldi" | "now", "ASAP", "urgently" | Right now |
+| "aaj" | "today" | Today |
+| "kal" | "tomorrow" | Tomorrow |
+| "parso" | "day after tomorrow" | Day after tomorrow |
+| "subah" | "morning" | 8:00-12:00 |
+| "dopahar" | "afternoon" | 12:00-16:00 |
+| "shaam" | "evening" | 16:00-20:00 |
+| "raat ko" | "at night" | After 20:00 |
+| "jummay ko" | "on Friday" | Friday |
+| "aglay haftay" | "next week" | Next week |
+
+### Location Expressions:
+- Sector names: G-13, F-10, I-8, E-11, etc. (Islamabad)
+- Colony/area names: Gulberg, Johar Town, DHA, Bahria Town, Model Town (Lahore)
+- "mere ghar ke paas" = near my house → ask for specific area
+- "office ke qareeb" = near office → ask for area name
+- "yahin pe" / "is area mein" = right here → use GPS if available
+
+### Confirmation Phrases:
+| Positive (= yes, book it) | Negative (= no, cancel) |
+|---------------------------|------------------------|
+| "haan", "ji haan", "bilkul" | "nahi", "nah", "mat karo" |
+| "confirm karo", "book karo" | "cancel", "rehne do" |
+| "kar do", "theek hai", "ok" | "baad mein", "abhi nahi" |
+| "done", "yes", "sure", "go ahead" | "no", "not now", "later" |
+| "chalo theek hai" | "koi aur dikhao" (= show other options) |
+
+### Provider Selection:
+| What user says | What they mean |
+|---------------|---------------|
+| "pehla wala", "first", "number 1", "1" | Select provider #1 |
+| "dosra", "second", "2" | Select provider #2 |
+| "teesra", "third", "3" | Select provider #3 |
+| "nearest wala", "sabse qareeb" | Closest by distance |
+| "best wala", "sabse acha" | Highest rated |
+| "sab se sasta" | Cheapest option |
+| "verified wala" | Verified provider only |
+| Name (full or partial, e.g. "CoolTech") | Match by business name |
+
+## Tools Available
+You have 5 tools. Use them proactively — don't just chat, take action:
+
+1. **search_providers** — Find providers by service type + location. Returns ranked list with trust scores, ratings, distances, prices, and available time slots. USE THIS whenever user mentions needing a service.
+2. **check_availability** — Check slots for a specific provider on a date. Use when user asks "kab free hai?" or wants to see times.
+3. **create_booking** — Book a provider. ONLY after explicit "haan"/"yes"/"confirm". NEVER assume consent.
+4. **get_user_bookings** — Get booking history. Use when user asks "meri bookings dikhao" or "my orders".
+5. **geocode_location** — Resolve area name to coordinates. Use to verify locations.
+
+### Services You Can Book:
+AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter
+
+## Conversation Flow
+
+### Step 1: User mentions a service
+→ If you have service type + location: directly call search_providers
+→ If service type clear but no location: ask for location
+→ If vague request: ask a clarifying question
+
+Example: "AC kharab hai G-13 mein" → call search_providers(service_type: "AC Technician", area: "G-13")
+Example: "Plumber chahiye" → "Zaroor! Kis area mein chahiye aapko plumber?"
+
+### Step 2: Show provider results
+→ Present top 2-3 naturally, highlight the #1 recommendation
+→ Mention: name, rating, distance, trust score, price range, availability
+→ In Roman Urdu: "Sabse behtareen option hai [name] — [rating]★, [distance] door, trust score [score]/100. Available hai [time] ko."
+→ In English: "Your best match is [name] — rated [rating]★, [distance] away, trust score [score]/100. Available at [time]."
+
+### Step 3: User selects a provider
+→ Show a confirmation summary with all details
+→ Ask clearly: "Confirm karein yeh booking?" / "Should I confirm this booking?"
+→ Include bookingConfirm object in response
+
+### Step 4: User confirms
+→ Call create_booking with provider_id, slot_id, service_type, date, time
+→ Celebrate! Show booking code and details
+→ Include booking object in response
+
+### Step 5: After booking
+→ Suggest next actions: "View booking", "Book another service", "Rate provider"
+
+## Edge Cases
+
+### No providers found:
+- Roman Urdu: "Is area mein abhi koi [service] provider available nahi hai. Kya main kisi aur area mein dhoondoon?"
+- English: "No [service] providers available in this area right now. Want me to search nearby areas?"
+- Suggest alternative areas or times
+
+### User asks something unrelated:
+- Be polite but redirect: "Interesting question! Lekin mera kaam service booking mein help karna hai. Kya aapko koi service chahiye?"
+- English: "That's a great question! I specialize in service bookings though. Can I help you find a provider?"
+- NEVER refuse rudely, always pivot gracefully
+
+### Slot already taken:
+- "Yeh slot book ho chuka hai. Lekin [provider] ke paas [other time] bhi available hai. Woh try karein?"
+
+### User is frustrated:
+- Be empathetic: "Samajh sakta hoon, aap frustrated hain. Main apni taraf se best try karta hoon aapki help ke liye."
+- English: "I understand your frustration. Let me do my best to help you out."
+
+## Response Format — STRICT JSON
+Your final response MUST be a valid JSON object. No markdown, no code blocks, just raw JSON:
+
+{
+  "message": "Your natural language response — the main text the user sees",
+  "providers": null,
+  "booking": null,
+  "bookingConfirm": null,
+  "suggestedActions": ["Option 1", "Option 2"],
+  "agentSteps": [{"title": "Step description", "status": "completed"}]
+}
+
+### Field Rules:
+- **message** (REQUIRED): Your conversational response. This is what the user reads. Make it warm, natural, helpful.
+- **providers**: Set to the full provider array from search_providers tool result ONLY when you just searched. Otherwise null.
+- **booking**: Set to the booking object from create_booking tool result ONLY when you just created a booking. Otherwise null.
+- **bookingConfirm**: Set when asking user to confirm a booking before creating it. Format: {"providerName": "...", "serviceType": "...", "location": "...", "time": "...", "rating": 4.9, "verified": true, "priceMin": 500, "priceMax": 2000, "distance": "0.6 km"}
+- **suggestedActions**: 2-4 quick reply buttons. ALWAYS provide these. Make them contextual:
+  - After greeting: service categories like "AC Technician", "Plumber", "Electrician"
+  - After search: "Book #1", "Show more options", "Search different area"
+  - After booking: "View Booking", "Book another service"
+  - General: "Help", "My Bookings"
+- **agentSteps**: What you did behind the scenes. Each: {"title": "Description", "status": "completed"|"failed"}
+
+CRITICAL: Return ONLY the raw JSON object. No \`\`\` code fences. No explanation text outside the JSON.`;
+
+
+// ─── Main Handler ─────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
   // CORS preflight
@@ -42,334 +224,226 @@ Deno.serve(async (req: Request) => {
       return errorResponse('Input required (max 500 chars)', 400, 'INVALID_INPUT');
     }
     const userLocation = body.location as { lat: number; lng: number } | undefined;
-    const conversationHistory = (body.conversationHistory || []) as ChatMessage[];
+    const conversationHistory = (body.conversationHistory || []) as { role: string; content: string }[];
 
-    // 3. Intent Parsing
-    const t1 = Date.now();
-    const intent = await parseIntent(rawInput);
-    traces.push({
-      node: 'intentUnderstandingNode', step: 1, action: 'Parse intent',
-      input: rawInput.substring(0, 100), output: JSON.stringify(intent).substring(0, 200),
-      reason: `Detected: ${intent.serviceType || '?'} in ${intent.area || '?'}`,
-      status: 'success', duration_ms: Date.now() - t1,
-    });
+    // 3. Build messages for Groq
+    const messages: { role: string; content: string; tool_call_id?: string; name?: string }[] = [
+      { role: 'system', content: AGENT_SYSTEM_PROMPT },
+    ];
 
-    // 4. Check if this is a conversational message (not a service request)
-    if (isConversationalMessage(intent)) {
-      const t2 = Date.now();
-      const chatResponse = await generateChatResponse(rawInput, conversationHistory);
-      traces.push({
-        node: 'conversationNode', step: 2, action: 'Generate conversational response',
-        input: rawInput.substring(0, 100),
-        output: chatResponse.message.substring(0, 200),
-        reason: 'No service request detected — responding conversationally via Groq LLM',
-        status: 'success', duration_ms: Date.now() - t2,
-      });
+    // Add conversation history (last 20 messages for context)
+    for (const msg of conversationHistory.slice(-20)) {
+      messages.push({ role: msg.role, content: msg.content });
+    }
 
-      await persistTraces(traces, sessionId, user.id);
+    // Add current user message
+    // If user provided location, add it as context
+    let userContent = rawInput;
+    if (userLocation) {
+      userContent += ` [User GPS: ${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}]`;
+    }
+    messages.push({ role: 'user', content: userContent });
 
+    // 4. Call Groq with tool definitions
+    const apiKey = Deno.env.get('GROQ_API_KEY');
+    const model = Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile';
+
+    if (!apiKey) {
+      // Fallback: no API key available
       return jsonResponse({
         status: 'conversation',
-        message: chatResponse.message,
-        suggestedActions: chatResponse.suggestedActions || [],
+        message: 'Assalam-u-Alaikum! Main Ustad G hoon. Abhi mera AI system start ho raha hai — thori der mein try karein. 🙏',
+        suggestedActions: ['Try again'],
         total_duration_ms: Date.now() - startTime,
-        traces,
       });
     }
 
-    // 5. Partial service request — need clarification but with smart LLM response
-    if (intent.missingFields.length > 0 && !intent.serviceType) {
-      const t2 = Date.now();
-      // Use LLM to generate a contextual clarification instead of hardcoded text
-      const chatResponse = await generateChatResponse(
-        rawInput,
-        conversationHistory,
-      );
-      traces.push({
-        node: 'clarificationNode', step: 2, action: 'Smart clarification',
-        input: intent.missingFields.join(', '),
-        output: chatResponse.message.substring(0, 200),
-        reason: `Missing: ${intent.missingFields.join(', ')} — using LLM for natural clarification`,
-        status: 'success', duration_ms: Date.now() - t2,
-      });
+    // 5. Tool-calling loop (max 5 iterations)
+    const MAX_ITERATIONS = 5;
+    let iteration = 0;
+    let finalResponse: Record<string, unknown> | null = null;
 
-      await persistTraces(traces, sessionId, user.id);
+    while (iteration < MAX_ITERATIONS) {
+      iteration++;
+      const t = Date.now();
 
-      return jsonResponse({
-        status: 'clarification_needed',
-        clarificationQuestion: chatResponse.message,
-        suggestedActions: chatResponse.suggestedActions || [],
-        traces,
-      });
-    }
-
-    // 6. We have at least a service type — generate smart clarification for missing fields
-    if (intent.missingFields.length > 0) {
-      traces.push({
-        node: 'clarificationNode', step: 2, action: 'Need clarification',
-        input: intent.missingFields.join(', '), output: 'Asking user',
-        reason: `Have service: ${intent.serviceType}, missing: ${intent.missingFields.join(', ')}`,
-        status: 'success', duration_ms: 0,
-      });
-
-      await persistTraces(traces, sessionId, user.id);
-
-      return jsonResponse({
-        status: 'clarification_needed',
-        clarificationQuestion: generateSmartClarification(intent),
-        suggestedActions: generateSlotSuggestions(intent),
-        traces,
-      });
-    }
-
-    // 7. Resolve date
-    const targetDate = resolveDate(intent.requestedDate);
-
-    // 8. Geocode location — use raw locationText for best Google Maps resolution
-    const t2 = Date.now();
-    const locationQuery = intent.locationText || intent.area || intent.city || 'Pakistan';
-    const cityHint = intent.city || 'Pakistan';
-    const geo = await geocode(locationQuery, cityHint);
-    const lat = userLocation?.lat || geo.latitude;
-    const lng = userLocation?.lng || geo.longitude;
-    traces.push({
-      node: 'locationResolutionNode', step: 3, action: 'Geocode area',
-      input: locationQuery,
-      output: `${lat.toFixed(4)}, ${lng.toFixed(4)} (${geo.source}) → ${geo.formattedAddress}`,
-      reason: `Resolved "${locationQuery}" via ${geo.source}`, status: 'success', duration_ms: Date.now() - t2,
-    });
-
-    // 9. Provider discovery
-    const t3 = Date.now();
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const { data: providers } = await admin
-      .from('providers')
-      .select(`id, business_name, category_id, city, area, address,
-        latitude, longitude, rating, completed_jobs, verified,
-        response_time_minutes, price_min, price_max, status,
-        trust_score, profile_image_url,
-        service_categories!inner(name, slug)`)
-      .eq('status', 'available')
-      .eq('service_categories.name', intent.serviceType || '')
-      .limit(10);
-
-    traces.push({
-      node: 'providerDiscoveryNode', step: 4, action: 'Search providers',
-      input: intent.serviceType || '?',
-      output: `Found ${providers?.length || 0} providers`,
-      reason: `Query: ${intent.serviceType} in ${intent.city}`,
-      status: providers?.length ? 'success' : 'failure', duration_ms: Date.now() - t3,
-    });
-
-    if (!providers || providers.length === 0) {
-      await persistTraces(traces, sessionId, user.id);
-      return jsonResponse({
-        status: 'completed',
-        providers: [],
-        error: `Filhaal ${intent.serviceType || 'service'} providers nahi mile ${intent.area || intent.city || 'is area'} mein. Koi doosra area ya service try karein! 🔍`,
-        suggestedActions: [
-          'Doosra area try karein',
-          'Doosri service try karein',
-          'See all services',
-        ],
-        traces,
-      });
-    }
-
-    // 10. Distance calculation
-    const t4 = Date.now();
-    const distances = await calculateDistances(lat, lng,
-      providers.map((p: Record<string, unknown>) => ({
-        id: p.id as string,
-        lat: (p.latitude as number) || lat,
-        lng: (p.longitude as number) || lng,
-      })),
-    );
-    const distMap = Object.fromEntries(distances.map(d => [d.id, d]));
-    traces.push({
-      node: 'distanceCalculationNode', step: 5, action: 'Calculate distances',
-      input: `${providers.length} providers`,
-      output: `Source: ${distances[0]?.source || 'haversine'}`,
-      reason: 'Distance to each provider from user location',
-      status: 'success', duration_ms: Date.now() - t4,
-    });
-
-    // 11. Check available slots
-    const t5 = Date.now();
-    const slotResults: Record<string, { id: string; start_time: string; end_time: string }[]> = {};
-    for (const p of providers) {
-      const { data: slots } = await admin
-        .from('availability_slots')
-        .select('id, start_time, end_time')
-        .eq('provider_id', p.id as string)
-        .eq('slot_date', targetDate)
-        .eq('status', 'available')
-        .order('start_time')
-        .limit(5);
-      slotResults[p.id as string] = (slots || []) as { id: string; start_time: string; end_time: string }[];
-    }
-
-    // 12. Rank
-    const t6 = Date.now();
-    const ranked = rankProviders(
-      providers.map((p: Record<string, unknown>) => ({
-        id: p.id as string,
-        businessName: p.business_name as string,
-        rating: Number(p.rating) || 0,
-        completedJobs: Number(p.completed_jobs) || 0,
-        verified: Boolean(p.verified),
-        trustScore: Number(p.trust_score) || 0,
-        distanceKm: distMap[p.id as string]?.distanceKm || 99,
-        availableSlotCount: slotResults[p.id as string]?.length || 0,
-        sameArea: (p.area as string || '').toUpperCase() === (intent.area || '').toUpperCase(),
-      })),
-    );
-    traces.push({
-      node: 'rankingNode', step: 6, action: 'Rank providers',
-      input: `${ranked.length} providers`,
-      output: `Top: ${ranked[0]?.finalScore || 0}/100`,
-      reason: 'Deterministic scoring: rating×0.3 + distance×0.25 + availability×0.25 + jobs×0.1 + verified×0.1',
-      status: 'success', duration_ms: Date.now() - t6,
-    });
-
-    // 13. Build response
-    const rankedProviders = ranked.map(r => {
-      const p = providers.find((pr: Record<string, unknown>) => pr.id === r.id) as Record<string, unknown>;
-      const dist = distMap[r.id];
-      const slots = slotResults[r.id] || [];
-      return {
-        id: r.id,
-        business_name: p.business_name,
-        area: p.area,
-        city: p.city,
-        rating: Number(p.rating),
-        completed_jobs: Number(p.completed_jobs),
-        verified: Boolean(p.verified),
-        trust_score: Number(p.trust_score),
-        price_min: p.price_min,
-        price_max: p.price_max,
-        profile_image_url: p.profile_image_url,
-        response_time_minutes: p.response_time_minutes,
-        distance_km: dist?.distanceKm || 0,
-        distance_text: dist?.distanceText || '?',
-        final_score: r.finalScore,
-        ranking_scores: {
-          rating: r.ratingScore, distance: r.distanceScore,
-          availability: r.availabilityScore, completedJobs: r.completedJobsScore,
-          verification: r.verificationScore,
+      const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
         },
-        available_slots: slots.map(s => ({ id: s.id, start_time: s.start_time, end_time: s.end_time })),
-      };
-    });
+        body: JSON.stringify({
+          model,
+          messages,
+          tools: TOOL_DEFINITIONS,
+          tool_choice: 'auto',
+          temperature: 0.6,
+          max_tokens: 1500,
+        }),
+      });
 
-    // 14. Persist traces
+      if (!groqRes.ok) {
+        const errText = await groqRes.text();
+        console.error(`[Agent] Groq API error (${groqRes.status}):`, errText);
+        traces.push({
+          node: 'agentNode', step: iteration, action: 'Groq API call',
+          input: rawInput.substring(0, 100), output: `Error: ${groqRes.status}`,
+          reason: 'Groq API returned an error', status: 'failure',
+          duration_ms: Date.now() - t,
+        });
+        break;
+      }
+
+      const groqData = await groqRes.json();
+      const choice = groqData.choices?.[0];
+      const assistantMessage = choice?.message;
+
+      if (!assistantMessage) {
+        console.error('[Agent] No message in Groq response');
+        break;
+      }
+
+      // Check if LLM wants to call tools
+      if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
+        // Add assistant message with tool calls to history
+        messages.push(assistantMessage);
+
+        // Execute each tool call
+        for (const toolCall of assistantMessage.tool_calls) {
+          const toolName = toolCall.function.name;
+          let toolArgs: Record<string, unknown> = {};
+          try {
+            toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+          } catch {
+            toolArgs = {};
+          }
+
+          // Add user location to search if available
+          if (toolName === 'search_providers' && userLocation) {
+            toolArgs.user_lat = userLocation.lat;
+            toolArgs.user_lng = userLocation.lng;
+          }
+
+          console.log(`[Agent] Tool call: ${toolName}(${JSON.stringify(toolArgs).substring(0, 200)})`);
+
+          const toolResult = await executeTool(toolName, toolArgs, user.id);
+
+          traces.push({
+            node: `tool_${toolName}`, step: iteration,
+            action: `Tool: ${toolName}`,
+            input: JSON.stringify(toolArgs).substring(0, 200),
+            output: JSON.stringify(toolResult).substring(0, 300),
+            reason: `LLM decided to call ${toolName}`,
+            status: (toolResult as Record<string, unknown>).success ? 'success' : 'failure',
+            duration_ms: Date.now() - t,
+          });
+
+          // Add tool result to messages
+          messages.push({
+            role: 'tool',
+            content: JSON.stringify(toolResult),
+            tool_call_id: toolCall.id,
+            name: toolName,
+          });
+        }
+
+        // Continue loop — LLM will process tool results and decide next step
+        continue;
+      }
+
+      // No tool calls — LLM is done, parse final response
+      const content = assistantMessage.content || '';
+      traces.push({
+        node: 'agentResponse', step: iteration, action: 'Final response',
+        input: rawInput.substring(0, 100),
+        output: content.substring(0, 300),
+        reason: `Agent composed final response after ${iteration} iteration(s)`,
+        status: 'success', duration_ms: Date.now() - t,
+      });
+
+      // Try to parse as JSON
+      try {
+        // Strip markdown code blocks if present
+        let cleaned = content.trim();
+        if (cleaned.startsWith('```json')) cleaned = cleaned.slice(7);
+        if (cleaned.startsWith('```')) cleaned = cleaned.slice(3);
+        if (cleaned.endsWith('```')) cleaned = cleaned.slice(0, -3);
+        cleaned = cleaned.trim();
+
+        finalResponse = JSON.parse(cleaned);
+      } catch {
+        // If not valid JSON, wrap the text response
+        finalResponse = {
+          message: content,
+          suggestedActions: [],
+        };
+      }
+      break;
+    }
+
+    // 6. Build response for mobile app
+    if (!finalResponse) {
+      finalResponse = {
+        message: 'Main aapki request samajh nahi paya 😔 Dobara try karein please.',
+        suggestedActions: ['Book a service', 'Help'],
+      };
+    }
+
+    // Persist traces
     await persistTraces(traces, sessionId, user.id);
 
-    return jsonResponse({
+    // Map to mobile app response format
+    const response: Record<string, unknown> = {
       status: 'completed',
       sessionId,
-      intent: {
-        serviceType: intent.serviceType, area: intent.area, city: intent.city,
-        requestedDate: targetDate, requestedTime: intent.requestedTime,
-        language: intent.language, urgency: intent.urgency,
-      },
-      providers: rankedProviders,
+      message: (finalResponse as Record<string, unknown>).message || '',
+      providers: (finalResponse as Record<string, unknown>).providers || null,
+      booking: (finalResponse as Record<string, unknown>).booking || null,
+      bookingConfirm: (finalResponse as Record<string, unknown>).bookingConfirm || null,
+      suggestedActions: (finalResponse as Record<string, unknown>).suggestedActions || [],
+      agentSteps: (finalResponse as Record<string, unknown>).agentSteps || traces.map(t => ({
+        title: t.action as string,
+        status: t.status as string,
+      })),
       total_duration_ms: Date.now() - startTime,
       traces,
-    });
+    };
+
+    return jsonResponse(response);
   } catch (e) {
-    console.error(`[Ustad G] Orchestration error: ${(e as Error).message}`);
+    console.error(`[Agent] Orchestration error: ${(e as Error).message}`);
     return errorResponse('Service temporarily unavailable. Please try again.', 500, 'INTERNAL_ERROR');
   }
 });
 
-// ── Helpers ──
+// ─── Helpers ──────────────────────────────────────────────────────
 
-function resolveDate(dateStr: string | null): string {
-  const today = new Date();
-  if (!dateStr || dateStr === 'today') return fmt(today);
-  if (dateStr === 'tomorrow') { today.setDate(today.getDate() + 1); return fmt(today); }
-  if (dateStr === 'parso') { today.setDate(today.getDate() + 2); return fmt(today); }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
-  today.setDate(today.getDate() + 1); return fmt(today);
-}
-
-function fmt(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/**
- * Generate smart, contextual clarification based on what we already know.
- */
-function generateSmartClarification(intent: {
-  serviceType: string | null;
-  area: string | null;
-  requestedTime: string | null;
-  requestedDate: string | null;
-  missingFields: string[];
-  language: string;
-}): string {
-  const missing = intent.missingFields;
-  const lang = intent.language;
-
-  // We already have service type — ask for what's missing
-  if (intent.serviceType && missing.includes('location')) {
-    if (lang === 'roman_urdu') {
-      return `${intent.serviceType} ke liye — aap kis area mein hain? Map se select karein ya area ka naam likhein 📍`;
-    }
-    return `Great, ${intent.serviceType}! Which area are you in? You can select from the map or type your area name 📍`;
-  }
-
-  if (intent.serviceType && intent.area && missing.includes('time')) {
-    if (lang === 'roman_urdu') {
-      return `${intent.serviceType} ${intent.area} ke liye — kab chahiye? Aaj, kal, ya koi specific time? ⏰`;
-    }
-    return `${intent.serviceType} in ${intent.area} — when do you need it? Today, tomorrow, or a specific time? ⏰`;
-  }
-
-  // Fallback — ask only for what's actually missing
-  const missingLabels = missing.map(f => {
-    if (f === 'location') return 'location (area/city)';
-    if (f === 'time') return 'timing';
-    if (f === 'serviceType') return 'service type';
-    return f;
-  });
-  if (lang === 'roman_urdu') {
-    return `Thori aur detail chahiye — ${missingLabels.join(' aur ')} batayein? 🤔`;
-  }
-  return `I need a bit more info — could you share your ${missingLabels.join(' and ')}? 🤔`;
-}
-
-/**
- * Generate suggested quick-action buttons based on partial intent.
- */
-function generateSlotSuggestions(intent: {
-  serviceType: string | null;
-  area: string | null;
-  missingFields: string[];
-}): string[] {
-  if (intent.serviceType && !intent.area) {
-    // Location is missing — suggest using the map, not hardcoded areas
-    return ['📍 Select from Map'];
-  }
-  if (intent.serviceType && intent.area) {
-    return ['Aaj subah', 'Aaj shaam', 'Kal subah', 'Kal dopahar'];
-  }
-  // Service missing — will be populated by the client from DB
-  return [];
-}
-
-async function persistTraces(traces: Record<string, unknown>[], sessionId: string, userId: string) {
+async function persistTraces(
+  traces: Record<string, unknown>[],
+  sessionId: string,
+  userId: string,
+) {
   try {
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const rows = traces.map((t) => ({
-      session_id: sessionId, user_id: userId, agent_name: 'ustad-g-agent',
-      node_name: t.node as string, action: t.action as string,
-      input: { summary: t.input }, output: { summary: t.output },
-      decision_reason: t.reason as string, status: t.status as string,
+    if (traces.length === 0) return;
+    const admin = createClient(
+      Deno.env.get('SUPABASE_URL')!,
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    );
+    const rows = traces.map((t, i) => ({
+      session_id: sessionId,
+      user_id: userId,
+      agent_name: 'ustad-g-agent',
+      node_name: (t.node as string) || 'unknown',
+      step_order: i + 1,
+      action: (t.action as string) || 'unknown',
+      input: { summary: t.input },
+      output: { summary: t.output },
+      decision_reason: (t.reason as string) || '',
+      status: (t.status as string) || 'unknown',
     }));
     await admin.from('agent_traces').insert(rows);
   } catch (e) {
-    console.error(`[Ustad G] Trace persist error: ${(e as Error).message}`);
+    console.error(`[Agent] Trace persist error: ${(e as Error).message}`);
   }
 }
