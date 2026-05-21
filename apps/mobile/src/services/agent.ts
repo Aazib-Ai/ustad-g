@@ -154,6 +154,40 @@ export interface AgentTracesResult {
 // ─── Functions ───────────────────────────────────────────────────────
 
 /**
+ * Normalize suggestedActions from the server.
+ *
+ * The Edge Function may return actions in different shapes depending on the
+ * LLM provider and prompt version:
+ *   - Plain strings:         ["AC Technician", "Plumber"]           ✅ expected
+ *   - {type, text} objects:  [{type:"text", text:"AC Technician"}]  ← Groq tool format
+ *   - {label} objects:       [{label:"AC Technician"}]
+ *
+ * This normalizer always returns string[] or undefined so the UI never
+ * receives an object where a string is expected.
+ */
+function normalizeSuggestedActions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  return raw
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        // { type, text } — Groq content-block format
+        if (typeof (item as any).text === 'string') return (item as any).text;
+        // { label } format
+        if (typeof (item as any).label === 'string') return (item as any).label;
+        // { value } format
+        if (typeof (item as any).value === 'string') return (item as any).value;
+        // { title } format
+        if (typeof (item as any).title === 'string') return (item as any).title;
+      }
+      // Last resort — convert to string and skip empty results
+      const s = String(item ?? '').trim();
+      return s;
+    })
+    .filter((s) => s.length > 0);
+}
+
+/**
  * Call the orchestrate-service-request Edge Function.
  * The LLM agent handles ALL intelligence — intent parsing, tool calling,
  * provider search, booking creation, and response generation.
@@ -197,7 +231,7 @@ export async function orchestrateRequest(
       booking: result.booking as BookingSuccessData | undefined,
       userBookings: result.userBookings as UserBookingData[] | undefined,
       cancelledBooking: result.cancelledBooking as CancelledBookingData | undefined,
-      suggestedActions: result.suggestedActions as string[] | undefined,
+      suggestedActions: normalizeSuggestedActions(result.suggestedActions),
       agentSteps: result.agentSteps as AgentStepData[] | undefined,
       total_duration_ms: result.total_duration_ms as number | undefined,
       traces: result.traces as Record<string, unknown>[] | undefined,

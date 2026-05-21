@@ -709,21 +709,25 @@ export default function AIChatScreen() {
                         </Pressable>
                         {!isCollapsed && (
                           <View style={styles.bubbleSuggestRow}>
-                            {item.suggestedActions.map((a, i) => (
-                              <Pressable
-                                key={i}
-                                style={({ pressed }) => [
-                                  styles.chip,
-                                  { opacity: pressed ? 0.75 : 1 }
-                                ]}
-                                onPress={() => handleSend(a)}
-                              >
-                                {CATEGORY_EMOJI[a] && (
-                                  <Text style={{ fontSize: 13 }}>{CATEGORY_EMOJI[a]}</Text>
-                                )}
-                                <Text style={styles.chipText}>{a}</Text>
-                              </Pressable>
-                            ))}
+                            {item.suggestedActions.map((a, i) => {
+                              // Defensive: coerce to string in case server returns { type, text } object
+                              const label = typeof a === 'string' ? a : (a as any)?.text ?? (a as any)?.label ?? String(a);
+                              return (
+                                <Pressable
+                                  key={i}
+                                  style={({ pressed }) => [
+                                    styles.chip,
+                                    { opacity: pressed ? 0.75 : 1 }
+                                  ]}
+                                  onPress={() => handleSend(label)}
+                                >
+                                  {CATEGORY_EMOJI[label] && (
+                                    <Text style={{ fontSize: 13 }}>{CATEGORY_EMOJI[label]}</Text>
+                                  )}
+                                  <Text style={styles.chipText}>{label}</Text>
+                                </Pressable>
+                              );
+                            })}
                           </View>
                         )}
                       </View>

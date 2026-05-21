@@ -21,7 +21,7 @@ import { colors } from '../theme';
 const ONBOARDING_KEY = '@ustad_g_onboarding_seen';
 
 export default function EntryScreen() {
-  const { session, profile, isInitialized } = useAuthStore();
+  const { session, profile, isInitialized, isProviderSetupComplete } = useAuthStore();
   const [onboardingSeen, setOnboardingSeen] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -54,8 +54,11 @@ export default function EntryScreen() {
     return <Redirect href="/(admin-tabs)/admin-dashboard" />;
   }
 
-  // Route providers to their dashboard
+  // Route providers to their dashboard ONLY if setup is complete
   if (session && profile?.role === 'provider') {
+    if (!isProviderSetupComplete) {
+      return <Redirect href={{ pathname: '/(auth)/profile-setup', params: { role: 'provider' } }} />;
+    }
     return <Redirect href="/(provider-tabs)/provider-dashboard" />;
   }
 

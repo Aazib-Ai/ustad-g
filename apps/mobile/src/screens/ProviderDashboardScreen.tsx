@@ -71,7 +71,7 @@ export default function ProviderDashboardScreen() {
       .from('providers')
       .select('*, service_categories(name, icon)')
       .eq('user_id', user.id)
-      .single();
+      .maybeSingle();
 
     if (error) {
       console.warn('[ProviderDashboard] Error fetching provider:', error.message);
@@ -84,50 +84,12 @@ export default function ProviderDashboardScreen() {
       const result = await getProviderBookings(provider.id);
       if (result.data) setBookings(result.data);
     } else {
-      console.warn('[ProviderDashboard] No provider row found. Auto-creating a default provider profile...');
-      try {
-        const { data: categories } = await supabase
-          .from('service_categories')
-          .select('id')
-          .limit(1);
-        const defaultCatId = categories?.[0]?.id || null;
-
-        const { data: newProvider, error: createError } = await supabase
-          .from('providers')
-          .insert({
-            user_id: user.id,
-            business_name: profile?.full_name || user.email?.split('@')[0] || 'My Business',
-            category_id: defaultCatId,
-            area: profile?.area || '',
-            city: profile?.city || '',
-            status: 'available',
-            verified: false,
-            trust_score: 50,
-            rating: 5.0,
-            completed_jobs: 0,
-            response_time_minutes: 30,
-          })
-          .select()
-          .single();
-
-        if (newProvider) {
-          console.log('[ProviderDashboard] Successfully auto-created provider row:', newProvider);
-          const { data: refetchedProvider } = await supabase
-            .from('providers')
-            .select('*, service_categories(name, icon)')
-            .eq('user_id', user.id)
-            .single();
-
-          setProviderData(refetchedProvider || newProvider);
-          setIsAvailable(true);
-          const result = await getProviderBookings(newProvider.id);
-          if (result.data) setBookings(result.data);
-        } else {
-          console.error('[ProviderDashboard] Auto-create failed:', createError?.message);
-        }
-      } catch (err: any) {
-        console.error('[ProviderDashboard] Auto-create exception:', err.message);
-      }
+      // No provider record found — provider hasn’t completed setup yet.
+      // Redirect them to finish their profile instead of silently creating
+      // a stub with incorrect/empty data.
+      console.log('[ProviderDashboard] No provider row — redirecting to profile-setup.');
+      router.replace({ pathname: '/(auth)/profile-setup', params: { role: 'provider' } } as any);
+      return;
     }
     setLoading(false);
   }, [user?.id, profile]);

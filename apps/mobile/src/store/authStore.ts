@@ -30,6 +30,7 @@ export interface AuthState {
   isLoading: boolean;
   isInitialized: boolean;
   error: string | null;
+  isProviderSetupComplete: boolean;
 
   // Computed
   isAuthenticated: boolean;
@@ -45,6 +46,7 @@ export interface AuthState {
   loadProfile: () => Promise<void>;
   createProfile: (input: profileService.CreateProfileInput) => Promise<{ error: string | null }>;
   updateProfile: (input: profileService.UpdateProfileInput) => Promise<{ error: string | null }>;
+  checkProviderSetup: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -58,6 +60,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isLoading: true,
   isInitialized: false,
   error: null,
+  isProviderSetupComplete: false,
 
   // Computed getters
   get isAuthenticated() {
@@ -78,8 +81,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       set({ isLoading: true, error: null });
 
-      // Get existing session
-      const { data: session } = await authService.getSession();
+      // Get existing session — may return an AuthApiError if the stored
+      // refresh token is expired or was revoked (e.g. after reinstall).
+      let session: import('@supabase/supabase-js').Session | null = null;
+      try {
+        const result = await authService.getSession();
+        if (result.error) {
+          if (result.isTokenError) {
+            // Stale / revoked refresh token — purge from AsyncStorage so the
+            // user is routed cleanly to the login screen.
+            console.log('[AUTH] Stale refresh token detected — clearing stored session.');
+            await supabase.auth.signOut();
+          } else {
+            // Other error (e.g. network) — log but don't wipe session data
+            console.warn('[AUTH] getSession error:', result.error);
+          }
+          // session remains null — user will be routed to login
+        } else {
+          session = result.data;
+        }
+      } catch (sessionErr: any) {
+        // Catch any unexpected thrown errors (e.g. network issues at low level)
+        console.warn('[AUTH] Unexpected error during getSession:', sessionErr);
+      }
 
       if (session) {
         set({ session, user: session.user });
@@ -87,6 +111,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Load profile
         const { data: profile } = await profileService.getProfile(session.user.id);
         set({ profile });
+
+        // Check if provider setup is complete
+        if (profile?.role === 'provider') {
+          const { data: prov } = await supabase
+            .from('providers')
+            .select('id')
+            .eq('user_id', session.user.id)
+            .maybeSingle();
+          set({ isProviderSetupComplete: !!prov });
+        } else {
+          set({ isProviderSetupComplete: false });
+        }
       }
 
       // Set up auth state listener
@@ -137,12 +173,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             }
           }
 
+          // Check provider setup complete in auth state listener
+          if (profile?.role === 'provider') {
+            const { data: prov } = await supabase
+              .from('providers')
+              .select('id')
+              .eq('user_id', newSession.user.id)
+              .maybeSingle();
+            set({ isProviderSetupComplete: !!prov });
+          } else {
+            set({ isProviderSetupComplete: false });
+          }
+
           set({ profile });
         }
 
         if (event === 'SIGNED_OUT') {
           console.log('[AUTH LISTENER] SIGNED_OUT — clearing all state');
-          set({ profile: null, user: null, session: null });
+          set({ profile: null, user: null, session: null, isProviderSetupComplete: false });
         }
       });
     } catch (e) {
@@ -187,6 +235,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         console.log('[STORE] Profile loaded:', profile ? 'YES' : 'NULL');
         if (profile) {
           set({ profile });
+          if (profile.role === 'provider') {
+            const { data: prov } = await supabase
+              .from('providers')
+              .select('id')
+              .eq('user_id', result.data.user.id)
+              .maybeSingle();
+            set({ isProviderSetupComplete: !!prov });
+          } else {
+            set({ isProviderSetupComplete: false });
+          }
         }
       }
     }
@@ -211,7 +269,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // If it's a signup OTP and we have a session, load the profile
       if (type === 'signup') {
         const { data: profile } = await profileService.getProfile(result.data.user.id);
-        if (profile) set({ profile });
+        if (profile) {
+          set({ profile });
+          if (profile.role === 'provider') {
+            const { data: prov } = await supabase
+              .from('providers')
+              .select('id')
+              .eq('user_id', result.data.user.id)
+              .maybeSingle();
+            set({ isProviderSetupComplete: !!prov });
+          } else {
+            set({ isProviderSetupComplete: false });
+          }
+        }
       }
     }
 
@@ -261,7 +331,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             .eq('id', result.data.user.id);
           console.log('[AUTH] Updated profile role to admin:', updateResult.error?.message ?? 'success');
           const updatedProfile = { ...profile, role: 'admin' as const };
-          set({ profile: updatedProfile, isLoading: false });
+          set({ profile: updatedProfile, isProviderSetupComplete: false, isLoading: false });
         } else if (!profile) {
           // No profile exists yet — create one with admin role
           console.log('[AUTH] No profile found for admin, creating one...');
@@ -279,7 +349,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           console.log('[AUTH] Admin profile create result:', createErr?.message ?? 'success');
           
           if (newProfile) {
-            set({ profile: newProfile as any, isLoading: false });
+            set({ profile: newProfile as any, isProviderSetupComplete: false, isLoading: false });
           } else {
             // Fallback: set a minimal profile in state so routing works
             set({ 
@@ -290,15 +360,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
                 created_at: new Date().toISOString(), 
                 updated_at: new Date().toISOString() 
               } as any, 
+              isProviderSetupComplete: false,
               isLoading: false 
             });
           }
         } else {
           // Profile exists and role is already admin
-          set({ profile, isLoading: false });
+          set({ profile, isProviderSetupComplete: false, isLoading: false });
         }
       } else {
-        set({ profile, isLoading: false });
+        if (profile?.role === 'provider') {
+          const { data: prov } = await supabase
+            .from('providers')
+            .select('id')
+            .eq('user_id', result.data.user.id)
+            .maybeSingle();
+          set({ isProviderSetupComplete: !!prov, profile, isLoading: false });
+        } else {
+          set({ isProviderSetupComplete: false, profile, isLoading: false });
+        }
       }
     }
 
@@ -319,6 +399,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       user: null,
       session: null,
       profile: null,
+      isProviderSetupComplete: false,
       isLoading: false,
     });
   },
@@ -365,6 +446,34 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   // ─── Utility ─────────────────────────────────────────────────────
+
+  checkProviderSetup: async () => {
+    const user = get().user;
+    const profile = get().profile;
+
+    if (!user || profile?.role !== 'provider') {
+      set({ isProviderSetupComplete: false });
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('providers')
+        .select('id')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (error) {
+        console.warn('[AUTH STORE] Error checking provider setup:', error.message);
+        set({ isProviderSetupComplete: false });
+      } else {
+        set({ isProviderSetupComplete: !!data });
+      }
+    } catch (e) {
+      console.warn('[AUTH STORE] Exception checking provider setup:', e);
+      set({ isProviderSetupComplete: false });
+    }
+  },
 
   clearError: () => set({ error: null }),
 }));

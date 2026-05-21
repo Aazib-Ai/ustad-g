@@ -11,7 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { colors } from '../../theme';
 
 export default function AuthLayout() {
-  const { session, profile } = useAuthStore();
+  const { session, profile, isProviderSetupComplete } = useAuthStore();
 
   // If fully authenticated with profile → route based on role
   if (session && profile?.role) {
@@ -19,9 +19,17 @@ export default function AuthLayout() {
       return <Redirect href="/(admin-tabs)/admin-dashboard" />;
     }
     if (profile.role === 'provider') {
-      return <Redirect href="/(provider-tabs)/provider-dashboard" />;
+      // Only redirect to the provider dashboard once setup is fully complete.
+      // Incomplete providers fall through to the Stack below so profile-setup
+      // (which lives in this group) can render without a redirect loop.
+      if (isProviderSetupComplete) {
+        return <Redirect href="/(provider-tabs)/provider-dashboard" />;
+      }
+      // fall through → Stack renders profile-setup
+    } else {
+      // customer (and any other future role) → home
+      return <Redirect href="/(tabs)/home" />;
     }
-    return <Redirect href="/(tabs)/home" />;
   }
 
   return (

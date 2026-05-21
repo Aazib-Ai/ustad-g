@@ -63,18 +63,20 @@ export default function RootLayout() {
       initialize(),
     ]).then(() => {
       setFontsLoaded(true);
-      // Ensure storage buckets exist (non-blocking, best-effort)
-      ensureAvatarsBucket();
     }).catch((err) => {
       console.warn('Font/Auth init error:', err);
       setFontsLoaded(true); // Continue with system fonts as fallback
     });
   }, []);
 
-  // Initialize or cleanup notifications when auth state changes
+  // Initialize or cleanup notifications when auth state changes.
+  // Also attempt bucket creation only when authenticated (anon key cannot create buckets).
   useEffect(() => {
     if (session && user?.id) {
       initNotifications(user.id);
+      // Best-effort: create avatars bucket if it doesn't exist yet.
+      // Requires the bucket to be pre-created via SQL migration if RLS blocks this.
+      ensureAvatarsBucket();
     } else if (!session) {
       cleanupNotifications();
     }

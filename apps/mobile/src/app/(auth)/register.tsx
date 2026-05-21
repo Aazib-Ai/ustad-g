@@ -2,31 +2,22 @@
  * apps/mobile/src/app/(auth)/register.tsx
  *
  * Register route — connects SignupScreen to Expo Router.
- * After signup, saves role to profile, then routes based on role:
+ * After signup, routes based on role:
  *   - Provider → profile-setup (to collect business details)
  *   - Customer → (tabs)/home
+ *
+ * NOTE: The profile row is created by the DB trigger during signUp().
+ * No need to call createProfile() here — that would cause a duplicate write.
  */
 
 import { useRouter } from 'expo-router';
 import SignupScreen from '../../screens/SignupScreen';
-import { useAuthStore } from '../../store/authStore';
 import type { UserRole } from '../../services/profile';
 
 export default function RegisterRoute() {
   const router = useRouter();
 
-  const handleSignupSuccess = async (role: UserRole) => {
-    const { user, createProfile } = useAuthStore.getState();
-
-    // Save role to profile in database
-    if (user) {
-      await createProfile({
-        id: user.id,
-        full_name: user.user_metadata?.full_name || '',
-        role,
-      });
-    }
-
+  const handleSignupSuccess = (role: UserRole) => {
     if (role === 'provider') {
       // Providers must complete their business profile setup first
       router.replace({ pathname: '/(auth)/profile-setup', params: { role: 'provider' } });
