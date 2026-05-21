@@ -178,7 +178,7 @@ export async function orchestrateRequest(
     ]);
 
     if (error) {
-      console.warn('[AgentService] orchestrateRequest edge error:', error.message);
+
       return {
         status: 'failed',
         message: 'AI service is temporarily unavailable. Please try again.',
@@ -205,7 +205,7 @@ export async function orchestrateRequest(
       debugInfo: result.debugInfo as DebugInfo | undefined,
     };
   } catch (e) {
-    console.warn('[AgentService] orchestrateRequest exception:', e);
+
     return {
       status: 'failed',
       message: 'Could not connect to AI service. Please check your connection.',
@@ -227,7 +227,7 @@ export async function getAgentTraces(sessionId: string): Promise<AgentTracesResu
       .order('created_at', { ascending: true });
 
     if (error) {
-      console.warn('[AgentService] getAgentTraces error:', error.message);
+
       return { data: null, error: 'Failed to load agent traces.' };
     }
 

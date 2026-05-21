@@ -29,7 +29,7 @@ export async function transcribeAudio(
   language?: string,
 ): Promise<TranscriptionResult> {
   try {
-    console.log('[Speech] Reading audio file:', audioUri);
+
 
     // Read the audio file as base64
     const base64 = await FileSystem.readAsStringAsync(audioUri, {
@@ -40,7 +40,7 @@ export async function transcribeAudio(
       return { transcript: '', language: 'unknown', duration_ms: 0, error: 'Audio too short or empty.' };
     }
 
-    console.log(`[Speech] Audio file size: ${Math.round(base64.length / 1024)}KB base64`);
+
 
     // Determine mime type from URI extension
     const ext = audioUri.split('.').pop()?.toLowerCase() || 'm4a';
@@ -55,7 +55,7 @@ export async function transcribeAudio(
     };
     const mimeType = mimeMap[ext] || 'audio/m4a';
 
-    console.log(`[Speech] Sending to Groq Whisper (${mimeType})...`);
+
 
     const startTime = Date.now();
 
@@ -70,7 +70,7 @@ export async function transcribeAudio(
     const elapsed = Date.now() - startTime;
 
     if (error) {
-      console.warn('[Speech] Edge function error:', error.message);
+
       return {
         transcript: '',
         language: 'unknown',
@@ -80,7 +80,7 @@ export async function transcribeAudio(
     }
 
     if (data?.transcript) {
-      console.log(`[Speech] ✅ Transcript (${data.duration_ms}ms): "${data.transcript.substring(0, 80)}..."`);
+
       return {
         transcript: data.transcript,
         language: data.language || 'auto',
@@ -95,7 +95,7 @@ export async function transcribeAudio(
       error: data?.error || 'No transcript returned.',
     };
   } catch (e: any) {
-    console.error('[Speech] Exception:', e.message);
+
     return {
       transcript: '',
       language: 'unknown',

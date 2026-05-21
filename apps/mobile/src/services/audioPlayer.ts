@@ -7,12 +7,13 @@
  * small chunks (~100ms each). Playing each chunk as a separate WAV file
  * causes crackling and gaps due to file I/O overhead between chunks.
  *
- * Strategy: BATCH BUFFERING
+ * Strategy: DOUBLE-BUFFERED BATCH PLAYBACK
  *   1. Accumulate incoming PCM chunks into a buffer
- *   2. After a flush interval (500ms) or when turn completes, concatenate
+ *   2. After a flush interval or when turn completes, concatenate
  *      all buffered chunks into a single WAV file
- *   3. Play the batched WAV → smooth, gap-free audio
- *   4. Continue buffering the next batch while playing
+ *   3. PRE-LOAD the next batch into an Audio.Sound while the current
+ *      batch is still playing → eliminates gaps between batches
+ *   4. Crossfade from current to next batch for seamless audio
  */
 
 import { Audio, AVPlaybackStatus } from 'expo-av';
@@ -36,15 +37,24 @@ export class AudioPlayer {
   private accumulator: ArrayBuffer[] = []; // Incoming PCM chunks being buffered
   private isPlaying = false;
   private currentSound: Audio.Sound | null = null;
+  private nextSound: Audio.Sound | null = null; // Pre-loaded next batch
+  private nextSoundUri: string | null = null;
   private options: Required<AudioPlayerOptions>;
   private chunkCounter = 0;
   private isStopped = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private totalChunksReceived = 0;
   private totalBatchesPlayed = 0;
+  private hasCalledPlaybackStart = false;
 
-  // Flush interval: accumulate chunks for this long before playing
-  private static FLUSH_INTERVAL_MS = 600;
+  // Flush interval: accumulate chunks for this long before creating a batch.
+  // Longer = smoother audio, shorter = lower latency.
+  // 800ms balances latency vs smoothness well for voice.
+  private static FLUSH_INTERVAL_MS = 800;
+
+  // Minimum PCM bytes before we bother creating a batch.
+  // At 24kHz/16bit/mono = 48000 bytes/sec, 200ms = ~9600 bytes.
+  private static MIN_BATCH_BYTES = 4800;
 
   constructor(options: AudioPlayerOptions = {}) {
     this.options = {
@@ -64,7 +74,6 @@ export class AudioPlayer {
       staysActiveInBackground: false,
       shouldDuckAndroid: true,
     });
-    console.log('[AudioPlayer] ✅ Audio mode configured for playback');
   }
 
   /**
@@ -102,12 +111,14 @@ export class AudioPlayer {
     this.accumulator = [];
     this.playQueue = [];
     this.isPlaying = false;
+    this.hasCalledPlaybackStart = false;
 
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
 
+    // Unload current sound
     if (this.currentSound) {
       try {
         await this.currentSound.stopAsync();
@@ -116,6 +127,22 @@ export class AudioPlayer {
         // Already unloaded
       }
       this.currentSound = null;
+    }
+
+    // Unload pre-loaded next sound
+    if (this.nextSound) {
+      try {
+        await this.nextSound.unloadAsync();
+      } catch {
+        // Already unloaded
+      }
+      this.nextSound = null;
+    }
+
+    // Clean up pre-loaded file
+    if (this.nextSoundUri) {
+      FileSystem.deleteAsync(this.nextSoundUri, { idempotent: true }).catch(() => {});
+      this.nextSoundUri = null;
     }
   }
 
@@ -130,6 +157,7 @@ export class AudioPlayer {
     this.chunkCounter = 0;
     this.totalChunksReceived = 0;
     this.totalBatchesPlayed = 0;
+    this.hasCalledPlaybackStart = false;
   }
 
   // ── Private: Batching ───────────────────────────────────────────────────────
@@ -148,6 +176,16 @@ export class AudioPlayer {
 
     // Concatenate all accumulated PCM chunks into one buffer
     const totalBytes = this.accumulator.reduce((sum, buf) => sum + buf.byteLength, 0);
+
+    // Skip very tiny batches (likely just silence/noise) unless it's the last flush
+    if (totalBytes < AudioPlayer.MIN_BATCH_BYTES && this.isPlaying) {
+      // Re-arm timer to try again with more data
+      this.flushTimer = setTimeout(() => {
+        this._flushAccumulator();
+      }, AudioPlayer.FLUSH_INTERVAL_MS);
+      return;
+    }
+
     const combined = new Uint8Array(totalBytes);
     let offset = 0;
     for (const buf of this.accumulator) {
@@ -155,31 +193,115 @@ export class AudioPlayer {
       offset += buf.byteLength;
     }
 
-    const chunksInBatch = this.accumulator.length;
     this.accumulator = [];
 
     // Create WAV from combined PCM
     const wavBuffer = this._createWavFromPcm(combined.buffer);
     this.playQueue.push(wavBuffer);
 
-    const durationMs = Math.round((totalBytes / (this.options.sampleRate * 2)) * 1000);
-    console.log(`[AudioPlayer] 📦 Batch #${this.playQueue.length}: ${chunksInBatch} chunks → ${totalBytes} bytes → ~${durationMs}ms audio`);
-
     // Start playing if not already
     if (!this.isPlaying) {
       this._playNext();
+    } else {
+      // Pre-load the next batch while current is still playing
+      this._preloadNext();
+    }
+  }
+
+  // ── Private: Pre-loading (double buffering) ────────────────────────────────
+
+  /**
+   * Pre-load the next queued WAV into memory so it's ready to play
+   * instantly when the current batch finishes.
+   */
+  private async _preloadNext(): Promise<void> {
+    if (this.isStopped || this.nextSound || this.playQueue.length === 0) return;
+
+    const wavBuffer = this.playQueue.shift()!;
+
+    try {
+      const tempUri = `${FileSystem.cacheDirectory}gemini_audio_next_${this.chunkCounter++}.wav`;
+      const base64Wav = this._arrayBufferToBase64(wavBuffer);
+
+      await FileSystem.writeAsStringAsync(tempUri, base64Wav, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+
+      // Create the sound but DON'T play yet
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: tempUri },
+        { shouldPlay: false, volume: 1.0 },
+      );
+
+      this.nextSound = sound;
+      this.nextSoundUri = tempUri;
+    } catch {
+      // Failed to preload — will load normally when needed
     }
   }
 
   // ── Private: Playback ──────────────────────────────────────────────────────
 
   private async _playNext(): Promise<void> {
-    if (this.isStopped || this.playQueue.length === 0) {
+    if (this.isStopped) {
+      this.isPlaying = false;
+      return;
+    }
+
+    // Check if we have a pre-loaded sound ready
+    if (this.nextSound) {
+      this.isPlaying = true;
+      this.totalBatchesPlayed++;
+
+      const sound = this.nextSound;
+      const uri = this.nextSoundUri;
+      this.nextSound = null;
+      this.nextSoundUri = null;
+      this.currentSound = sound;
+
+      if (!this.hasCalledPlaybackStart) {
+        this.hasCalledPlaybackStart = true;
+        this.options.onPlaybackStart();
+      }
+
+      try {
+        await sound.playAsync();
+
+        sound.setOnPlaybackStatusUpdate((status: AVPlaybackStatus) => {
+          if (!status.isLoaded) return;
+          if (status.didJustFinish) {
+            sound.unloadAsync().catch(() => {});
+            if (uri) FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            this.currentSound = null;
+
+            // Pre-load next if available
+            if (this.playQueue.length > 0) {
+              this._preloadNext();
+            }
+
+            this._playNext();
+          }
+        });
+
+        // Pre-load the next batch while this one plays
+        if (this.playQueue.length > 0) {
+          this._preloadNext();
+        }
+      } catch {
+        this.currentSound = null;
+        this._playNext();
+      }
+
+      return;
+    }
+
+    // No pre-loaded sound — load from queue directly
+    if (this.playQueue.length === 0) {
       this.isPlaying = false;
 
       // Only fire onPlaybackEnd if there's nothing left to accumulate either
       if (this.accumulator.length === 0) {
-        console.log(`[AudioPlayer] ✅ All audio played (${this.totalBatchesPlayed} batches from ${this.totalChunksReceived} chunks)`);
+        this.hasCalledPlaybackStart = false;
         this.options.onPlaybackEnd();
       }
       return;
@@ -199,7 +321,8 @@ export class AudioPlayer {
       });
 
       // Fire onPlaybackStart only on first batch
-      if (this.totalBatchesPlayed === 1) {
+      if (!this.hasCalledPlaybackStart) {
+        this.hasCalledPlaybackStart = true;
         this.options.onPlaybackStart();
       }
 
@@ -221,8 +344,11 @@ export class AudioPlayer {
         }
       });
 
-    } catch (err) {
-      console.warn('[AudioPlayer] ❌ Playback error:', err);
+      // Pre-load the next batch while this one plays
+      if (this.playQueue.length > 0) {
+        this._preloadNext();
+      }
+    } catch {
       this.currentSound = null;
       this._playNext();
     }

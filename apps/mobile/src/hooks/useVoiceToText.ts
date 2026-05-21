@@ -109,10 +109,10 @@ export function useVoiceToText(): UseVoiceToTextReturn {
         setRecordingDuration(Math.floor((Date.now() - startTime) / 1000));
       }, 500);
 
-      console.log('[VoiceToText] 🎤 Recording started');
+
     } catch (e) {
       const msg = (e as Error).message;
-      console.error('[VoiceToText] ❌ Start error:', msg);
+
       setError(msg);
       setStatus('error');
     }
@@ -148,14 +148,14 @@ export function useVoiceToText(): UseVoiceToTextReturn {
         throw new Error('No recording file found');
       }
 
-      console.log('[VoiceToText] 📁 Recording saved:', uri);
+
 
       // Read file as base64
       const base64Audio = await FileSystem.readAsStringAsync(uri, {
         encoding: FileSystem.EncodingType.Base64,
       });
 
-      console.log(`[VoiceToText] 📤 Sending ${Math.round(base64Audio.length / 1024)}KB to Gemini for transcription...`);
+
 
       // Send to Gemini for transcription
       const response = await fetch(GEMINI_API_URL, {
@@ -196,7 +196,7 @@ export function useVoiceToText(): UseVoiceToTextReturn {
         throw new Error('No transcription received');
       }
 
-      console.log(`[VoiceToText] ✅ Transcribed: "${transcription}"`);
+
 
       // Clean up temp file
       try {
@@ -209,7 +209,7 @@ export function useVoiceToText(): UseVoiceToTextReturn {
       return transcription;
     } catch (e) {
       const msg = (e as Error).message;
-      console.error('[VoiceToText] ❌ Transcription error:', msg);
+
       setError(msg);
       setStatus('error');
       // Auto-reset to idle after 3s
@@ -238,7 +238,7 @@ export function useVoiceToText(): UseVoiceToTextReturn {
     await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
     setStatus('idle');
     setRecordingDuration(0);
-    console.log('[VoiceToText] 🚫 Recording cancelled');
+
   }, []);
 
   return {

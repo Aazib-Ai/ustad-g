@@ -115,7 +115,6 @@ export function useGeminiLive(): UseGeminiLiveReturn {
   const handleEvent = useCallback((event: GeminiLiveEvent) => {
     switch (event.type) {
       case 'status':
-        console.log('[useGeminiLive] 🟢 Status changed:', event.payload);
         setStatus(event.payload as GeminiLiveStatus);
         break;
 
@@ -222,7 +221,7 @@ export function useGeminiLive(): UseGeminiLiveReturn {
           if (!isMutedRef.current && sessionRef.current) {
             sessionRef.current.sendAudioChunk(base64Audio, mimeType);
           } else {
-            console.log(`[useGeminiLive] 🔇 Chunk dropped: muted=${isMutedRef.current} session=${!!sessionRef.current}`);
+
           }
         },
         onMeterLevel: (level: number) => {
@@ -239,9 +238,9 @@ export function useGeminiLive(): UseGeminiLiveReturn {
 
       await recorder.start();
       recorderRef.current = recorder;
-      console.log('[useGeminiLive] Mic streaming started — audio chunks being sent to Gemini');
+
     } catch (e) {
-      console.warn('[useGeminiLive] Mic start error:', e);
+
       setErrorMessage((e as Error).message);
     }
   };
@@ -282,7 +281,7 @@ export function useGeminiLive(): UseGeminiLiveReturn {
 
     // Configure audio mode for playback (required on Android especially)
     await player.configure();
-    console.log('[useGeminiLive] 🔊 AudioPlayer configured for playback');
+
 
     const session = createGeminiLiveSession();
     sessionRef.current = session;
@@ -291,9 +290,9 @@ export function useGeminiLive(): UseGeminiLiveReturn {
     unsubRef.current = session.on(handleEvent);
 
     try {
-      console.log('[useGeminiLive] 🚀 Calling session.connect()...');
+
       await session.connect(userLocation);
-      console.log('[useGeminiLive] ✅ Session connected');
+
 
       // Delay mic start so Gemini has time to generate its greeting.
       // Both platforms can send raw PCM when native module is available:
@@ -302,12 +301,12 @@ export function useGeminiLive(): UseGeminiLiveReturn {
       // Falls back to text-only when native module isn't available (Expo Go).
       setTimeout(async () => {
         try {
-          console.log(`[useGeminiLive] 🎤 Starting mic stream (${Platform.OS})...`);
+
           await _startMicStream();
-          console.log('[useGeminiLive] ✅ Mic stream started — voice input active');
+
         } catch (e) {
           const msg = (e as Error).message;
-          console.warn('[useGeminiLive] ⚠️ Mic start failed:', msg);
+
           // Don't show as error — just inform user they can type
           if (msg.includes('development build') || msg.includes('init')) {
             setTranscriptLines(prev => [...prev, {
@@ -319,7 +318,7 @@ export function useGeminiLive(): UseGeminiLiveReturn {
         }
       }, 2000);
     } catch (e) {
-      console.error('[useGeminiLive] ❌ Connect error:', (e as Error).message);
+
       setErrorMessage((e as Error).message);
     }
   }, [handleEvent, _resumeRecordingAfterPlayback]);

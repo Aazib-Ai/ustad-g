@@ -201,19 +201,17 @@ export class GeminiLiveSession {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         this.userId = user?.id;
-        console.log('[GeminiLive] 👤 User ID:', this.userId ? 'found' : 'not found');
+
       } catch {
-        console.warn('[GeminiLive] Could not get user ID — bookings will fail');
+
       }
 
-      console.log('[GeminiLive] 🔗 Opening WebSocket directly (no Edge Function)...');
-      console.log('[GeminiLive] Model:', GEMINI_MODEL);
-      console.log('[GeminiLive] Tools:', GEMINI_TOOL_DECLARATIONS.length);
+
 
       // Open WebSocket directly — no Edge Function needed
       await this._openWebSocket();
     } catch (e) {
-      console.error('[GeminiLive] ❌ Connect error:', (e as Error).message);
+
       this.setStatus('error');
       this.emit({ type: 'error', payload: (e as Error).message });
       throw e;
@@ -228,7 +226,7 @@ export class GeminiLiveSession {
       this.ws = ws;
 
       ws.onopen = () => {
-        console.log('[GeminiLive] ✅ WebSocket OPEN — sending setup...');
+
         this._sendSetup();
       };
 
@@ -245,20 +243,15 @@ export class GeminiLiveSession {
             raw = String(event.data);
           }
           const msg = JSON.parse(raw);
-          const msgKeys = Object.keys(msg);
-          if (!msgKeys.includes('serverContent') || !(msg.serverContent?.modelTurn?.parts?.some((p: any) => p.inlineData))) {
-            console.log('[GeminiLive] 📩 Server msg:', JSON.stringify(msg).substring(0, 300));
-          } else {
-            console.log('[GeminiLive] 📩 Server msg: [audio data]');
-          }
+
           await this._handleServerMessage(msg, resolve);
         } catch (e) {
-          console.warn('[GeminiLive] ❌ Parse error:', (e as Error).message, 'data type:', typeof event.data);
+
         }
       };
 
       ws.onerror = (e) => {
-        console.error('[GeminiLive] ❌ WebSocket ERROR:', JSON.stringify(e));
+
         this.setStatus('error');
         this.emit({ type: 'error', payload: 'Connection error. Please try again.' });
         reject(new Error('WebSocket error'));
@@ -266,7 +259,7 @@ export class GeminiLiveSession {
 
       ws.onclose = (e) => {
         this._stopKeepAlive();
-        console.log(`[GeminiLive] 🔌 WebSocket CLOSED — code: ${e.code}, reason: "${e.reason}", status: ${this.currentStatus}, audioChunks sent: ${this._audioChunkCount}`);
+
         if (this.currentStatus === 'connecting' || this.currentStatus === 'idle') {
           const reason = e.reason || 'Unknown error';
           let userMessage = 'Voice service unavailable. ';
@@ -277,7 +270,7 @@ export class GeminiLiveSession {
           } else {
             userMessage += `Error: ${reason.substring(0, 100)}`;
           }
-          console.error(`[GeminiLive] ❌ Connection rejected: ${userMessage}`);
+
           this.setStatus('error');
           this.emit({ type: 'error', payload: userMessage });
           reject(new Error(userMessage));
@@ -285,7 +278,7 @@ export class GeminiLiveSession {
           // Idle timeout — keep status as 'connected' to allow auto-reconnect
           // when user sends a text message. Only set 'ended' if user explicitly disconnects.
           if (e.code === 1000 && !e.reason) {
-            console.log('[GeminiLive] ⏰ Idle timeout — will auto-reconnect on next message');
+
           } else {
             this.setStatus('ended');
           }
@@ -319,14 +312,14 @@ export class GeminiLiveSession {
       },
     };
 
-    console.log('[GeminiLive] 📤 Sending setup — model:', GEMINI_MODEL, 'tools:', GEMINI_TOOL_DECLARATIONS.length);
+
     this._wsSend(setupMsg);
   }
 
   private async _handleServerMessage(msg: Record<string, unknown>, setupResolve?: (v: void) => void) {
     // Setup complete
     if (msg.setupComplete !== undefined) {
-      console.log('[GeminiLive] ✅ Setup complete — session is ready!');
+
       this.setStatus('connected');
       if (setupResolve) setupResolve();
 
@@ -335,7 +328,7 @@ export class GeminiLiveSession {
       // from the system prompt. Small delay to ensure setup is fully processed.
       setTimeout(() => {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          console.log('[GeminiLive] 👋 Sending kick-start to trigger greeting...');
+
           this._wsSend({
             clientContent: {
               turns: [{ role: 'user', parts: [{ text: 'Hello' }] }],
@@ -357,7 +350,7 @@ export class GeminiLiveSession {
     // ── Tool call from Gemini ──────────────────────────────────────────────
     if (toolCall) {
       const functionCalls = (toolCall.functionCalls as Record<string, unknown>[]) || [];
-      console.log('[GeminiLive] 🔧 Tool call:', functionCalls.map(fc => `${fc.name}(${JSON.stringify(fc.args).substring(0, 100)})`).join(', '));
+
       this.setStatus('processing');
 
       this._emitAgentStep(functionCalls[0]?.name as string);
@@ -380,7 +373,7 @@ export class GeminiLiveSession {
           const minimalResult = this._minimizeToolResult(name, toolResult);
           this._sendToolResponse(callId, name, minimalResult);
         } catch (e) {
-          console.error('[GeminiLive] Tool execution failed:', name, e);
+
           this._sendToolResponse(callId, name, { error: 'failed' });
         }
       }
@@ -440,7 +433,7 @@ export class GeminiLiveSession {
     toolArgs: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const startTime = Date.now();
-    console.log(`[GeminiLive] 🔧 Executing tool LOCALLY: ${toolName}`);
+
 
     try {
       switch (toolName) {
@@ -452,10 +445,10 @@ export class GeminiLiveSession {
           return { success: false, error: `Unknown tool: ${toolName}` };
       }
     } catch (e) {
-      console.error(`[GeminiLive] Tool ${toolName} error:`, (e as Error).message);
+
       return { success: false, error: (e as Error).message };
     } finally {
-      console.log(`[GeminiLive] ⏱ Tool ${toolName} completed in ${Date.now() - startTime}ms`);
+
     }
   }
 
@@ -640,7 +633,7 @@ export class GeminiLiveSession {
     });
 
     if (iErr) {
-      console.error('[GeminiLive] Booking insert error:', iErr.message);
+
       return { success: false, error: 'Failed to create booking.' };
     }
 
@@ -770,18 +763,14 @@ export class GeminiLiveSession {
 
   sendAudioChunk(base64AudioData: string, mimeType: string = 'audio/pcm;rate=16000') {
     if (this.isMuted || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      if (this._audioChunkCount <= 10 || this._audioChunkCount % 50 === 0) {
-        console.log(`[GeminiLive] 🔇 Audio chunk SKIPPED — muted:${this.isMuted} wsOpen:${this.ws?.readyState === WebSocket.OPEN} wsState:${this.ws?.readyState}`);
-      }
+
       return;
     }
 
     this._audioChunkCount++;
 
     // Log first 10 chunks always, then every 50th
-    if (this._audioChunkCount <= 10 || this._audioChunkCount % 50 === 0) {
-      console.log(`[GeminiLive] 🎤 Audio chunk #${this._audioChunkCount} SENT — ${base64AudioData.length} chars, mime: "${mimeType}"`);
-    }
+
 
     this._wsSend({
       realtimeInput: {
@@ -795,14 +784,14 @@ export class GeminiLiveSession {
   async sendTextTurn(text: string) {
     // Auto-reconnect if WebSocket has closed (idle timeout)
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      console.log('[GeminiLive] 🔄 WebSocket closed — auto-reconnecting for text turn...');
+
       this.setStatus('connecting');
       try {
         await this._openWebSocket();
         // Wait a beat for setup to complete
         await new Promise(resolve => setTimeout(resolve, 800));
       } catch (e) {
-        console.error('[GeminiLive] ❌ Auto-reconnect failed:', (e as Error).message);
+
         this.emit({ type: 'error', payload: 'Could not reconnect. Try again.' });
         return;
       }
@@ -813,7 +802,7 @@ export class GeminiLiveSession {
       payload: { role: 'user', text, timestamp: new Date() } as TranscriptLine,
     });
 
-    console.log('[GeminiLive] 💬 Sending text turn:', text.substring(0, 80));
+
     this._wsSend({
       clientContent: {
         turns: [{ role: 'user', parts: [{ text }] }],
@@ -882,7 +871,7 @@ export class GeminiLiveSession {
         });
       }
     }, 15000);
-    console.log('[GeminiLive] 💓 Keepalive started (silent PCM every 15s)');
+
   }
 
   private _stopKeepAlive() {

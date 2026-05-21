@@ -311,10 +311,10 @@ export default function AIChatScreen() {
           setMessages((prev) => prev.map((m) =>
             m.id === '0' ? { ...m, suggestedActions: names } : m
           ));
-          if (__DEV__) console.log('[AIChatScreen] Categories loaded from DB:', data.length);
+
         }
       } catch (e) {
-        if (__DEV__) console.warn('[AIChatScreen] Category fetch failed:', e);
+
       }
     };
     fetchCategories();
@@ -334,7 +334,7 @@ export default function AIChatScreen() {
     setIsSending(false);
     // Scroll to top after reset
     setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
-    if (__DEV__) console.log('[AIChatScreen] New chat started — history cleared');
+
   }, [dynamicCategories]);
 
   // Voice-to-text: record → transcribe → send as chat
@@ -517,7 +517,7 @@ export default function AIChatScreen() {
         if (isBookingConfirm) {
           const bc = lastConfirm.bookingConfirm;
           const confirmMsg = `__CONFIRM_BOOKING__:${bc.providerId}:${bc.slotId || ''}:${bc.serviceType}:${bc.time}:${bc.location}`;
-          console.log(`[AIChatScreen] Intercepted booking confirmation → routing to direct booking: ${confirmMsg}`);
+
           return handleSend(confirmMsg);
         }
       }
@@ -549,12 +549,11 @@ export default function AIChatScreen() {
         name: profile.full_name || undefined,
       } : undefined;
       const history = getHistory();
-      console.log(`[AIChatScreen] Sending: "${text}" | History: ${history.length} msgs | Context: ${JSON.stringify(userContext)}`);
-      history.forEach((h, i) => console.log(`  [${i}] ${h.role}: ${(h.content || '').substring(0, 80)}`));
+
 
       const result = await orchestrateRequest(text, userLocation, history, userContext);
 
-      console.log(`[AIChatScreen] Response status=${result.status} | msg=${(result.message || '').substring(0, 100)} | providers=${result.providers?.length ?? 0}`);
+
 
       // Clear step timers
       stepTimers.forEach(t => clearTimeout(t));
@@ -656,7 +655,7 @@ export default function AIChatScreen() {
         setMessages((prev) => prev.filter(m => m.id !== progressMsgId));
       }
 
-      if (__DEV__) console.error('[AIChatScreen] Error:', err);
+
       addAiMsg({
         text: 'Kuch galat ho gaya 😔 Dobara try karein please.',
         suggestedActions: ['Dobara try karein'],

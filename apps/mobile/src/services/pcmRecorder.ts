@@ -113,8 +113,7 @@ export class PcmRecorder {
   private async _startAndroid(): Promise<void> {
     // Check if native module is available (not in Expo Go)
     if (!LiveAudioStream) {
-      console.warn('[PcmRecorder] ⚠️ react-native-live-audio-stream not available (Expo Go).');
-      console.warn('[PcmRecorder] 💡 Voice input requires a development build. Using text input.');
+
       throw new Error('Voice input requires a development build (not Expo Go). Use the text input below.');
     }
 
@@ -124,7 +123,7 @@ export class PcmRecorder {
       throw new Error('Microphone permission is required for voice calls');
     }
 
-    console.log('[PcmRecorder] 🤖 Android: Starting LiveAudioStream (raw PCM)...');
+
 
     // Initialize with PCM config matching Gemini's requirements
     LiveAudioStream.init({
@@ -161,25 +160,22 @@ export class PcmRecorder {
         this.options.onMeterLevel(0.1);
       }
 
-      // Log first 3 chunks and then every 50th
-      if (this.chunkCount <= 3 || this.chunkCount % 50 === 0) {
-        console.log(`[PcmRecorder] 🤖 PCM chunk #${this.chunkCount}: ${base64PCM.length} chars, mime: audio/pcm;rate=16000`);
-      }
+
 
       this.options.onChunk(base64PCM, 'audio/pcm;rate=16000');
     });
 
     // Start streaming
     LiveAudioStream.start();
-    console.log('[PcmRecorder] ✅ Android LiveAudioStream started — raw PCM @ 16kHz/16bit/mono');
+
   }
 
   private _stopAndroid(): void {
     try {
       LiveAudioStream.stop();
-      console.log(`[PcmRecorder] 🛑 Android LiveAudioStream stopped — ${this.chunkCount} chunks sent`);
+
     } catch (e) {
-      console.warn('[PcmRecorder] Stop error:', e);
+
     }
   }
 
@@ -188,7 +184,7 @@ export class PcmRecorder {
   // ═══════════════════════════════════════════════════════════════════════════
 
   private async _startIOS(): Promise<void> {
-    console.log('[PcmRecorder] 🍎 iOS: Starting expo-av WAV recording loop...');
+
 
     // Request mic permission
     const { status } = await Audio.requestPermissionsAsync();
@@ -230,7 +226,7 @@ export class PcmRecorder {
       // Non-critical
     }
 
-    console.log(`[PcmRecorder] 🛑 iOS recording stopped — ${this.chunkCount} chunks sent`);
+
   }
 
   /**
@@ -276,9 +272,7 @@ export class PcmRecorder {
         this.chunkCount++;
 
         if (audioData && audioData.length > 0) {
-          if (this.chunkCount <= 3 || this.chunkCount % 50 === 0) {
-            console.log(`[PcmRecorder] 🍎 PCM chunk #${this.chunkCount}: ${audioData.length} chars`);
-          }
+
           this.options.onChunk(audioData, 'audio/pcm;rate=16000');
         }
 
@@ -286,7 +280,7 @@ export class PcmRecorder {
         try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch {}
 
       } catch (err) {
-        console.warn('[PcmRecorder] ❌ iOS loop error:', (err as Error).message);
+
         await this._sleep(200);
       }
     }
