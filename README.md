@@ -8,7 +8,7 @@ Built with React Native (Expo) + Supabase + Google Gemini + Groq + NVIDIA NIM + 
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 - [Product Overview](#product-overview)
 - [Core Demo Flow](#core-demo-flow)
@@ -86,19 +86,7 @@ User types:  "Mujhe kal subah G-13 mein AC technician chahiye"
 
 ---
 
-## 🔴 Problem Statement
-
-Finding trusted local service providers (electricians, plumbers, AC technicians, etc.) in Pakistan relies entirely on **word-of-mouth** with:
-- Zero transparency in pricing or trust
-- No verification of service providers
-- No reliable booking or scheduling system
-- Language barriers — most users communicate in Roman Urdu
-
----
-
-## 🟢 Solution
-
-**Ustad G** is a mobile-first app where users describe their needs in **natural language (Roman Urdu / English / Urdu)**. An **agentic AI workflow** autonomously handles the entire process:
+## Architecture Overview
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -623,6 +611,7 @@ ustad-g/
 |------|---------|---------|
 | Node.js | 18+ | https://nodejs.org |
 | npm | 9+ | Bundled with Node.js |
+| Supabase CLI | Latest | `npm install -g supabase` |
 | Expo CLI | Latest | `npm install -g expo-cli` |
 
 ### 1 — Clone & Environment Setup
@@ -638,7 +627,6 @@ cp .env.example apps/mobile/.env     # Mac/Linux
 
 Fill in `apps/mobile/.env` with your Supabase credentials:
 
-Edit `apps/mobile/.env`:
 ```env
 EXPO_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
@@ -659,7 +647,6 @@ npm install --prefix apps/mobile
 2. In **SQL Editor**, run migrations in order from `supabase/` directory
 3. Set **Edge Function Secrets** in Supabase Dashboard → Settings → Edge Functions:
 
-Set server secrets in Supabase Dashboard → Settings → Edge Functions → Secrets:
 ```
 GEMINI_API_KEY           = AIzaSy_your_gemini_key
 GEMINI_MODEL             = gemini-2.5-flash-lite
@@ -680,12 +667,13 @@ supabase functions deploy orchestrate-service-request
 supabase functions deploy booking-actions
 supabase functions deploy google-maps
 supabase functions deploy notifications
-supabase functions deploy speech-to-text
 ```
 
 ### 4 — Run the App
 
-2. **Multi-Step Orchestration**: A single user message triggers up to 9 autonomous agent steps (intent → geocode → discover → distance → rank → book → remind → follow-up → trace).
+```bash
+npm start --prefix apps/mobile
+```
 
 | Key | Action |
 |-----|--------|

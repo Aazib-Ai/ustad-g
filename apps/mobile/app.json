@@ -34,31 +34,12 @@
       "favicon": "./src/assets/images/logo-icon-yellow.png"
     },
     "plugins": [
-      [
-        "expo-router",
-        {
-          "root": "src/app"
-        }
-      ],
-      [
-        "expo-av",
-        {
-          "microphonePermission": "Ustad G needs microphone access to take voice service requests in Urdu and English."
-        }
-      ]
+      ["expo-router", { "root": "src/app" }],
+      ["expo-av", { "microphonePermission": "Ustad G needs microphone access to take voice service requests in Urdu and English." }]
     ],
     "scheme": "ustadg",
     "experiments": {
       "typedRoutes": true
-    },
-    "extra": {
-      "router": {
-        "root": "src/app"
-      },
-      "eas": {
-        "projectId": "88c324fe-a75d-4dd0-ae8d-8e74ab7d31ad"
-      }
-    },
-    "owner": "aryanmirza1"
+    }
   }
 }
