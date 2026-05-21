@@ -322,16 +322,16 @@ export default function HomeScreen() {
               style={styles.voiceBox}
               onPress={() => {
                 if (isGuest) { showGuestPrompt('use the AI assistant'); return; }
-                router.push('/(tabs)/chat');
+                router.push('/gemini-voice' as any);
               }}
             >
               <View style={styles.voiceIconContainer}>
                 <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulseAnim }], opacity: pulseOpacity }]} />
                 <View style={styles.micCircle}>
-                  <Feather name="mic" size={40} color={colors.primary} />
+                  <Feather name="phone" size={40} color={colors.primary} />
                 </View>
               </View>
-              <Text style={[styles.voiceTitle, { color: '#FFC21A' }]}>Tap to Speak</Text>
+              <Text style={[styles.voiceTitle, { color: '#FFC21A' }]}>Call Now</Text>
               <Text style={[styles.voiceSubtitle, { color: 'rgba(255,255,255,0.7)' }]}>e.g., "Mujhe AC repair karwana hai"</Text>
             </Pressable>
 

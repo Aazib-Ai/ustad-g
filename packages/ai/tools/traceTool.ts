@@ -27,14 +27,13 @@ export async function logTrace(trace: TraceLog): Promise<void> {
     user_id: trace.userId,
     agent_name: trace.agentName,
     node_name: trace.nodeName,
-    step_order: trace.stepOrder,
     action: trace.action,
-    input_summary: sanitize(trace.inputSummary),
-    output_summary: sanitize(trace.outputSummary),
+    // Store structured data in existing JSONB columns (DB has `input` and `output`, not `input_summary`/`output_summary`)
+    input: { summary: sanitize(trace.inputSummary), step_order: trace.stepOrder },
+    output: { summary: sanitize(trace.outputSummary), duration_ms: trace.durationMs },
     decision_reason: sanitize(trace.decisionReason),
     tool_used: trace.toolUsed,
     status: trace.status,
-    duration_ms: trace.durationMs,
     created_at: trace.createdAt,
   });
   if (error) console.error(`[Ustad G] Trace log error: ${error.message}`);

@@ -69,7 +69,7 @@ export async function getTopProviders(
  */
 export async function getProviderById(providerId: string): Promise<ProviderDetailResult> {
   try {
-    // Fetch provider
+    // Fetch provider with joined profile + category
     const { data: provider, error: pErr } = await supabase
       .from('providers')
       .select('*, service_categories(name, slug, icon), profiles:user_id(phone, full_name)')
@@ -78,6 +78,28 @@ export async function getProviderById(providerId: string): Promise<ProviderDetai
 
     if (pErr || !provider) {
       return { provider: null, services: [], error: 'Provider not found.' };
+    }
+
+    // Fallback: if RLS blocked the profiles join (phone is null),
+    // try fetching the phone from profiles directly
+    if (!(provider as any).profiles?.phone && provider.user_id) {
+      try {
+        const { data: profileData } = await supabase
+          .from('profiles')
+          .select('phone, full_name')
+          .eq('id', provider.user_id)
+          .single();
+
+        if (profileData?.phone) {
+          (provider as any).profiles = {
+            ...(provider as any).profiles,
+            phone: profileData.phone,
+            full_name: profileData.full_name || (provider as any).profiles?.full_name,
+          };
+        }
+      } catch {
+        // Silently continue — phone just won't be available
+      }
     }
 
     // Fetch services

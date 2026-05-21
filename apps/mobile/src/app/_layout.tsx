@@ -63,18 +63,20 @@ export default function RootLayout() {
       initialize(),
     ]).then(() => {
       setFontsLoaded(true);
-      // Ensure storage buckets exist (non-blocking, best-effort)
-      ensureAvatarsBucket();
     }).catch((err) => {
       console.warn('Font/Auth init error:', err);
       setFontsLoaded(true); // Continue with system fonts as fallback
     });
   }, []);
 
-  // Initialize or cleanup notifications when auth state changes
+  // Initialize or cleanup notifications when auth state changes.
+  // Also attempt bucket creation only when authenticated (anon key cannot create buckets).
   useEffect(() => {
     if (session && user?.id) {
       initNotifications(user.id);
+      // Best-effort: create avatars bucket if it doesn't exist yet.
+      // Requires the bucket to be pre-created via SQL migration if RLS blocks this.
+      ensureAvatarsBucket();
     } else if (!session) {
       cleanupNotifications();
     }
@@ -154,6 +156,16 @@ export default function RootLayout() {
             options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
           />
           <Stack.Screen
+            name="gemini-voice"
+            options={{
+              presentation: 'fullScreenModal',
+              animation: 'slide_from_bottom',
+              headerShown: false,
+              gestureEnabled: true,
+              gestureDirection: 'vertical',
+            }}
+          />
+          <Stack.Screen
             name="provider-portal"
             options={{ animation: 'slide_from_right' }}
           />
@@ -191,6 +203,10 @@ export default function RootLayout() {
           {/* Real-time Chat */}
           <Stack.Screen
             name="chat-detail"
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="customer-messages"
             options={{ animation: 'slide_from_right' }}
           />
         </Stack>

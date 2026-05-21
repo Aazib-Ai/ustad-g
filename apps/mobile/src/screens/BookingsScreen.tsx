@@ -260,6 +260,16 @@ export default function BookingsScreen() {
         <LockedHeader
           title="My Bookings"
           subtitle={loading ? 'Loading…' : `${filtered.length} total`}
+          rightElement={
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <Pressable
+                style={s.msgBtn}
+                onPress={() => router.push('/customer-messages' as any)}
+              >
+                <Feather name="message-circle" size={18} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+          }
         />
 
         {/* Pill chip tabs */}
@@ -355,6 +365,18 @@ export default function BookingsScreen() {
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+
+  /* Messages button */
+  msgBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.2,
+    borderColor: colors.border,
+  },
 
   /* Locked header block — same pattern as ServiceBrowseScreen */
   headerSafe: {

@@ -5,7 +5,8 @@
  * and fetches agent trace logs.
  *
  * AGENTS.md: All AI operations go through Supabase Edge Functions.
- * Now supports conversation history for context-aware LLM responses.
+ * The LLM now handles all intelligence via tool-calling — the mobile
+ * app sends text and renders structured responses.
  */
 
 import { supabase } from '../lib/supabase';
@@ -13,18 +14,14 @@ import type { AgentTrace } from '../../../../packages/shared/types';
 
 // ─── Types ───────────────────────────────────────────────────────────
 
-export interface OrchestrationIntent {
-  serviceType: string;
-  area: string;
-  city: string;
-  requestedDate: string;
-  requestedTime: string;
-  language: string;
-  urgency: string;
+export interface ConversationMessage {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 export interface RankedProviderResult {
   id: string;
+  rank?: number;
   business_name: string;
   area: string;
   city: string;
@@ -50,25 +47,103 @@ export interface RankedProviderResult {
     id: string;
     start_time: string;
     end_time: string;
+    slot_date?: string;
   }[];
 }
 
-export interface ConversationMessage {
-  role: 'user' | 'assistant';
-  content: string;
+export interface BookingConfirmData {
+  providerName: string;
+  providerId?: string;
+  serviceType: string;
+  location: string;
+  time: string;
+  slotId?: string;
+  rating: number;
+  verified: boolean;
+  priceMin?: number;
+  priceMax?: number;
+  distance?: string;
+  trustScore?: number;
+  completedJobs?: number;
+}
+
+export interface BookingSuccessData {
+  id: string;
+  booking_code: string;
+  provider_name: string;
+  service_category: string;
+  date: string;
+  time: string;
+  status: string;
+}
+
+export interface CancelledBookingData {
+  id: string;
+  booking_code: string;
+  service_category: string;
+  provider_name: string;
+  status: string;
+}
+
+export interface AgentStepData {
+  title: string;
+  status: 'completed' | 'failed' | 'active' | 'pending';
+}
+
+export interface UserBookingData {
+  id: string;
+  booking_code: string;
+  service_category: string;
+  status: string;
+  booking_date: string;
+  start_time: string;
+  location_text: string;
+  providers?: {
+    business_name: string;
+    area: string;
+    rating: number;
+  };
+}
+
+export interface DebugInfoAttempt {
+  provider: string;
+  status: 'success' | 'failure';
+  duration_ms: number;
+  error?: string;
+}
+
+export interface DebugInfo {
+  usedProvider: string;
+  total_duration_ms: number;
+  attempts: DebugInfoAttempt[];
 }
 
 export interface OrchestrationResult {
-  status: 'completed' | 'clarification_needed' | 'failed' | 'conversation';
+  status: 'completed' | 'conversation' | 'failed' | 'booking_confirm' | 'clarification_needed';
   sessionId?: string;
-  intent?: OrchestrationIntent;
+  /** LLM's natural language response — always present */
+  message: string;
+  /** Ranked providers — present when search was performed */
   providers?: RankedProviderResult[];
-  clarificationQuestion?: string;
-  message?: string;
+  /** Booking confirmation prompt — present when LLM asks user to confirm */
+  bookingConfirm?: BookingConfirmData;
+  /** Booking success data — present when booking was created */
+  booking?: BookingSuccessData;
+  /** User's booking history — present when get_user_bookings was called */
+  userBookings?: UserBookingData[];
+  /** Cancelled booking — present when cancel_booking was called */
+  cancelledBooking?: CancelledBookingData;
+  /** Quick reply suggestions */
   suggestedActions?: string[];
+  /** Agent workflow steps for progress visualization */
+  agentSteps?: AgentStepData[];
   total_duration_ms?: number;
   traces?: Record<string, unknown>[];
   error?: string;
+  usedProvider?: string;
+  debugInfo?: DebugInfo;
+  clarificationQuestion?: string;
+  intent?: string;
 }
 
 export interface AgentTracesResult {
@@ -79,37 +154,95 @@ export interface AgentTracesResult {
 // ─── Functions ───────────────────────────────────────────────────────
 
 /**
- * Call the orchestrate-service-request Edge Function.
- * This triggers either:
- *   - Conversational AI response (for general questions)
- *   - Full agentic workflow (Intent → Location → Providers → Distance → Rank)
+ * Normalize suggestedActions from the server.
  *
- * Now supports conversation history for context-aware responses.
+ * The Edge Function may return actions in different shapes depending on the
+ * LLM provider and prompt version:
+ *   - Plain strings:         ["AC Technician", "Plumber"]           ✅ expected
+ *   - {type, text} objects:  [{type:"text", text:"AC Technician"}]  ← Groq tool format
+ *   - {label} objects:       [{label:"AC Technician"}]
+ *
+ * This normalizer always returns string[] or undefined so the UI never
+ * receives an object where a string is expected.
+ */
+function normalizeSuggestedActions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  return raw
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        // { type, text } — Groq content-block format
+        if (typeof (item as any).text === 'string') return (item as any).text;
+        // { label } format
+        if (typeof (item as any).label === 'string') return (item as any).label;
+        // { value } format
+        if (typeof (item as any).value === 'string') return (item as any).value;
+        // { title } format
+        if (typeof (item as any).title === 'string') return (item as any).title;
+      }
+      // Last resort — convert to string and skip empty results
+      const s = String(item ?? '').trim();
+      return s;
+    })
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Call the orchestrate-service-request Edge Function.
+ * The LLM agent handles ALL intelligence — intent parsing, tool calling,
+ * provider search, booking creation, and response generation.
  */
 export async function orchestrateRequest(
   rawInput: string,
   location?: { lat: number; lng: number },
   conversationHistory?: ConversationMessage[],
+  userContext?: { city?: string; area?: string; name?: string },
 ): Promise<OrchestrationResult> {
   try {
-    const { data, error } = await supabase.functions.invoke('orchestrate-service-request', {
-      body: { rawInput, location, conversationHistory: conversationHistory || [] },
-    });
+    // 45s client-side timeout — prevents UI from hanging if edge function is slow
+    const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
+      setTimeout(() => resolve({ data: null, error: new Error('Request timed out after 45 seconds') }), 45_000),
+    );
+
+    const { data, error } = await Promise.race([
+      supabase.functions.invoke('orchestrate-service-request', {
+        body: { rawInput, location, conversationHistory: conversationHistory || [], userContext },
+      }),
+      timeoutPromise,
+    ]);
 
     if (error) {
-      console.warn('[AgentService] orchestrateRequest edge error:', error.message);
+
       return {
         status: 'failed',
+        message: 'AI service is temporarily unavailable. Please try again.',
         error: 'AI service is temporarily unavailable. Please try again.',
       };
     }
 
-    // The Edge Function returns the result directly
-    return data as OrchestrationResult;
+    // Map server response to typed result
+    const result = data as Record<string, unknown>;
+    return {
+      status: (result.status as string as OrchestrationResult['status']) || 'completed',
+      sessionId: result.sessionId as string | undefined,
+      message: (result.message as string) || '',
+      providers: result.providers as RankedProviderResult[] | undefined,
+      bookingConfirm: result.bookingConfirm as BookingConfirmData | undefined,
+      booking: result.booking as BookingSuccessData | undefined,
+      userBookings: result.userBookings as UserBookingData[] | undefined,
+      cancelledBooking: result.cancelledBooking as CancelledBookingData | undefined,
+      suggestedActions: normalizeSuggestedActions(result.suggestedActions),
+      agentSteps: result.agentSteps as AgentStepData[] | undefined,
+      total_duration_ms: result.total_duration_ms as number | undefined,
+      traces: result.traces as Record<string, unknown>[] | undefined,
+      usedProvider: result.usedProvider as string | undefined,
+      debugInfo: result.debugInfo as DebugInfo | undefined,
+    };
   } catch (e) {
-    console.warn('[AgentService] orchestrateRequest exception:', e);
+
     return {
       status: 'failed',
+      message: 'Could not connect to AI service. Please check your connection.',
       error: 'Could not connect to AI service. Please check your connection.',
     };
   }
@@ -117,7 +250,7 @@ export async function orchestrateRequest(
 
 /**
  * Fetch agent trace logs for a specific session.
- * Used by AgentTraceScreen to show the 6-step workflow timeline.
+ * Used by AgentTraceScreen to show the workflow timeline.
  */
 export async function getAgentTraces(sessionId: string): Promise<AgentTracesResult> {
   try {
@@ -128,7 +261,7 @@ export async function getAgentTraces(sessionId: string): Promise<AgentTracesResu
       .order('created_at', { ascending: true });
 
     if (error) {
-      console.warn('[AgentService] getAgentTraces error:', error.message);
+
       return { data: null, error: 'Failed to load agent traces.' };
     }
 

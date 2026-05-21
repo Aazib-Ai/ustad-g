@@ -15,6 +15,8 @@ import { supabase } from '../lib/supabase';
 export interface AuthResult<T> {
   data: T | null;
   error: string | null;
+  /** True when the error is a stale/invalid token — caller should clear stored session. */
+  isTokenError?: boolean;
 }
 
 // ─── Auth Functions ──────────────────────────────────────────────────
@@ -130,7 +132,14 @@ export async function getSession(): Promise<AuthResult<Session>> {
     const { data: { session }, error } = await supabase.auth.getSession();
 
     if (error) {
-      return { data: null, error: formatAuthError(error) };
+      const rawMsg = error.message?.toLowerCase() ?? '';
+      const isTokenError =
+        rawMsg.includes('refresh token') ||
+        rawMsg.includes('invalid refresh token') ||
+        rawMsg.includes('refresh token not found') ||
+        rawMsg.includes('token has expired') ||
+        error.name === 'AuthApiError';
+      return { data: null, error: formatAuthError(error), isTokenError };
     }
 
     return { data: session, error: null };

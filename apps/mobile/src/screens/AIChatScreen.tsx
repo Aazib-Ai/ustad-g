@@ -1,14 +1,11 @@
 /**
- * AIChatScreen — Premium AI Service Booking Assistant
+ * AIChatScreen — LLM-Powered Agentic Service Booking Assistant
  *
- * Features:
- * - Smart conversational flow with intent detection
- * - Live agent workflow trace logs
- * - Inline provider result cards
- * - Quick-action chips
- * - Premium floating input bar with mic + send
- * - Out-of-context handling
- * - Step-by-step missing-field collection
+ * Thin chat client: sends user messages to the server-side LLM agent,
+ * renders structured responses with rich UI cards.
+ *
+ * ALL intelligence lives server-side (Groq LLM with tool-calling).
+ * This screen only handles: rendering, voice input, location picker, animations.
  */
 
 import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
@@ -28,13 +25,12 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
 import { orchestrateRequest } from '../services/agent';
-import { transcribeAudio } from '../services/speech';
-import type { ConversationMessage, RankedProviderResult } from '../services/agent';
+import type { ConversationMessage, RankedProviderResult, DebugInfo } from '../services/agent';
 import { supabase } from '../lib/supabase';
 import { colors, shadows } from '../theme';
 import { useAuthStore } from '../store/authStore';
+import { useVoiceToText } from '../hooks/useVoiceToText';
 import LogoImage from '../components/ui/LogoImage';
 import LockedHeader from '../components/ui/LockedHeader';
 import AgentTraceLog from '../components/features/AgentTraceLog';
@@ -42,18 +38,11 @@ import type { TraceStep } from '../components/features/AgentTraceLog';
 import AgentProgressPanel from '../components/features/AgentProgressPanel';
 import type { AgentStep, AgentStepStatus, DetectedEntity } from '../components/features/AgentProgressPanel';
 import ChatProviderCard from '../components/features/ChatProviderCard';
+import BookingCard from '../components/features/BookingCard';
 import BookingConfirmCard from '../components/features/BookingConfirmCard';
 import BookingSuccessCard from '../components/features/BookingSuccessCard';
+import SkeletonProviderCard from '../components/features/SkeletonProviderCard';
 import LocationPickerModal from '../components/ui/LocationPickerModal';
-import {
-  createInitialBookingState,
-  parseProviderSelection,
-  parseConfirmation,
-  isBookingRelatedMessage,
-  executeBooking,
-  createDebugLog,
-} from '../services/agentBookingFlow';
-import type { BookingFlowState } from '../services/agentBookingFlow';
 import styles from './AIChatScreen.styles';
 
 // ─── Types ─────────────────────────────────────────────────────────
@@ -67,22 +56,21 @@ interface ChatMessage {
   providers?: RankedProviderResult[];
   action?: { type: 'view_providers'; providers: string; sessionId: string; intent: string };
   isEmpty?: boolean;
-  /** Animated agent progress steps */
   agentSteps?: AgentStep[];
   detectedEntities?: DetectedEntity[];
-  /** Booking confirmation card data */
   bookingConfirm?: {
     providerName: string;
+    providerId?: string;
     serviceType: string;
     location: string;
     time: string;
+    slotId?: string;
     rating: number;
     distance?: string;
     priceMin?: number;
     priceMax?: number;
     verified: boolean;
   };
-  /** Booking success card data */
   bookingSuccess?: {
     providerName: string;
     serviceType: string;
@@ -92,34 +80,85 @@ interface ChatMessage {
     status: string;
     bookingId?: string;
   };
+  /** User's booking history list */
+  userBookings?: {
+    id: string;
+    booking_code: string;
+    service_category: string;
+    status: string;
+    booking_date: string;
+    start_time: string;
+    location_text: string;
+    providers?: { business_name: string; area: string; rating: number };
+  }[];
+  /** Show shimmer skeleton cards while loading */
+  isLoading?: boolean;
+  /** Cancelled booking result */
+  cancelledBooking?: {
+    id: string;
+    booking_code: string;
+    service_category: string;
+    provider_name: string;
+    status: string;
+  };
+  usedProvider?: string;
+  debugInfo?: DebugInfo;
 }
 
 type FeatherIcon = React.ComponentProps<typeof Feather>['name'];
 
-// Category names for intent-parsing fallback only — actual UI list fetched from DB
+// Dynamic categories from DB — for quick chips only
 const PARSER_CATEGORIES = [
   'AC Technician', 'Plumber', 'Electrician', 'Cleaner',
-  'Mechanic', 'Carpenter', 'Painter', 'Tutor',
+  'Mechanic', 'Carpenter', 'Painter', 'Tutor', 'Beautician',
 ];
 
 const CATEGORY_EMOJI: Record<string, string> = {
   'AC Technician': '❄️', 'Plumber': '🔧', 'Electrician': '⚡',
   'Cleaner': '🧹', 'Mechanic': '🔩', 'Carpenter': '🪵',
-  'Painter': '🎨', 'Tutor': '📚',
+  'Painter': '🎨', 'Tutor': '📚', 'Beautician': '💄',
+  // Subject clarifications (returned after asking "what subject?")
+  'Math': '📐', 'Science': '🔬', 'English': '📖', 'Physics': '⚛️',
+  'Chemistry': '🧪', 'Urdu': '📜', 'Other': '📝',
+  // AC sub-services
+  'AC Repair': '🔧', 'AC Gas Refill': '💨', 'AC Installation': '🏗️', 'AC Deep Cleaning': '🧼',
+  // Electrician sub-services
+  'Switchboard Installation': '🔌', 'Wiring & Rewiring': '🔌', 'Fan Installation': '💨',
+  'Generator Repair': '⚙️', 'UPS Installation': '🔋', 'LED Installation': '💡', 'Electrical Repair': '⚡',
+  // Plumber sub-services
+  'Pipe Repair': '🔧', 'Tap Installation': '🚰', 'Drain Cleaning': '🪠', 'Geyser Installation': '🔥',
+  'Water Tank Cleaning': '🪣', 'Bathroom Fitting': '🚿', 'Sewage Repair': '🔧',
+  // Tutor sub-services
+  'Mathematics Tutoring': '📐', 'Science Tutoring': '🔬', 'English Language': '📖',
+  'Quran Tutoring': '📿', 'Home Tutoring Package': '🏠',
+  // Beautician sub-services
+  'Bridal Makeup': '👰', 'Facial Treatment': '✨', 'Mehndi Application': '🎨',
+  'Hair Styling': '💇', 'Party Makeup': '💄',
+  // Cleaner sub-services
+  'Deep Home Cleaning': '🏠', 'Kitchen Cleaning': '🍳', 'Office Cleaning': '🏢',
+  'Carpet Cleaning': '🧹', 'Sofa Cleaning': '🛋️',
+  // Carpenter sub-services
+  'Custom Furniture': '🪑', 'Door & Window Repair': '🚪', 'Kitchen Cabinets': '🗄️', 'Wardrobe Installation': '👔',
+  // Mechanic sub-services
+  'Engine Repair': '⚙️', 'Oil Change & Service': '🛢️', 'Brake Service': '🛞', 'Tire Service': '🛞', 'Denting & Painting': '🎨',
+  // Conversational action mapping
+  'Haan confirm karo': '✅', 'Confirm': '✅', 'Confirm Booking': '✅',
+  'Aur options dikhao': '🔄', 'Aur options': '🔄', 'Other Options': '🔄',
+  'View Booking': '📋', 'Naya service dhundo': '🔍', 'Naya service': '🔍',
+  'Dobara try karein': '🔄', 'Cancel': '❌',
 };
 
 const DEFAULT_QUICK_CHIPS: { label: string; icon: FeatherIcon; query: string }[] = [
-  { label: 'AC Repair',    icon: 'wind',     query: 'AC Technician' },
-  { label: 'Plumber',      icon: 'droplet',  query: 'Plumber' },
-  { label: 'Electrician',  icon: 'zap',      query: 'Electrician' },
-  { label: 'Cleaner',      icon: 'trash-2',  query: 'Cleaner' },
-  { label: 'Mechanic',     icon: 'settings', query: 'Mechanic' },
-  { label: 'Carpenter',    icon: 'tool',     query: 'Carpenter' },
-  { label: 'Tutor',        icon: 'book-open',query: 'Tutor' },
-  { label: 'Beautician',   icon: 'scissors', query: 'Beautician' },
+  { label: 'AC Repair',    icon: 'wind',     query: 'Mujhe AC technician chahiye' },
+  { label: 'Plumber',      icon: 'droplet',  query: 'Mujhe plumber chahiye' },
+  { label: 'Electrician',  icon: 'zap',      query: 'Mujhe electrician chahiye' },
+  { label: 'Cleaner',      icon: 'trash-2',  query: 'Mujhe cleaner chahiye' },
+  { label: 'Mechanic',     icon: 'settings', query: 'Mujhe mechanic chahiye' },
+  { label: 'Carpenter',    icon: 'tool',     query: 'Mujhe carpenter chahiye' },
+  { label: 'Tutor',        icon: 'book-open',query: 'Mujhe tutor chahiye' },
+  { label: 'Beautician',   icon: 'scissors', query: 'Mujhe beautician chahiye' },
 ];
 
-// Map category names to Feather icons
 const CATEGORY_ICON_MAP: Record<string, FeatherIcon> = {
   'AC Technician': 'wind', 'Plumber': 'droplet', 'Electrician': 'zap',
   'Cleaner': 'trash-2', 'Mechanic': 'settings', 'Carpenter': 'tool',
@@ -127,15 +166,12 @@ const CATEGORY_ICON_MAP: Record<string, FeatherIcon> = {
 };
 
 /**
- * Parse simple markdown (bold **text** and italic _text_) into React Native Text elements.
- * Strips markdown symbols and renders them as styled text.
+ * Parse simple markdown (bold **text**) into React Native Text elements.
  */
 function renderMarkdownText(text: string, baseStyle: any) {
   if (!text) return null;
-  // Split on **bold** patterns
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, i) => {
-    // Bold: **text**
     if (part.startsWith('**') && part.endsWith('**')) {
       const inner = part.slice(2, -2);
       return <Text key={i} style={[baseStyle, { fontWeight: '800' }]}>{inner}</Text>;
@@ -144,128 +180,33 @@ function renderMarkdownText(text: string, baseStyle: any) {
   });
 }
 
-// ─── Client-side intent detection ────────────────────────────────
-const SERVICE_KEYWORDS: Record<string, string[]> = {
-  'AC Technician':  ['ac', 'ac technician', 'ac repair', 'air conditioner', 'cooling', 'hvac', 'split ac',
-    'ac nahi chal raha', 'ac band', 'ac gas', 'ac leak', 'thanda nahi', 'ac se awaz',
-    'ac drip', 'ac garam', 'cooling problem', 'ac service'],
-  'Plumber':        ['plumber', 'plumbing', 'pipe', 'tap', 'leak', 'drain', 'bathroom fitting',
-    'pani nahi aa raha', 'nalkay', 'pipe leak', 'toilet', 'gutter', 'washroom',
-    'pani band', 'flush', 'shower', 'geezer', 'water heater', 'pipe toot'],
-  'Electrician':    ['electrician', 'electric', 'wiring', 'switch', 'circuit', 'power', 'light', 'bijli',
-    'bijli nahi aa rahi', 'light band', 'short circuit', 'fan nahi chal raha',
-    'plug', 'socket', 'mcb trip', 'bijli ka masla', 'wire', 'bulb'],
-  'Painter':        ['painter', 'painting', 'paint', 'wall paint', 'rang',
-    'deewar', 'wall crack', 'rang karna', 'color', 'distemper', 'putty'],
-  'Carpenter':      ['carpenter', 'carpentry', 'furniture', 'wood', 'door', 'cabinet', 'lakri',
-    'darwaza', 'almari', 'shelf', 'table', 'chair', 'bed repair', 'wood work',
-    'kitchen cabinet', 'wardrobe'],
-  'Cleaner':        ['cleaner', 'cleaning', 'clean', 'maid', 'safai', 'house cleaning', 'deep clean',
-    'ghar ki safai', 'office cleaning', 'sofa cleaning', 'carpet', 'pest control'],
-  'Mechanic':       ['mechanic', 'car', 'bike', 'vehicle', 'engine', 'motor', 'gaari',
-    'gaari kharab', 'car repair', 'bike repair', 'puncture', 'oil change',
-    'brake', 'tyre', 'battery', 'start nahi ho rahi', 'denting'],
-  'Tutor':          ['tutor', 'teacher', 'tuition', 'teaching', 'padhai',
-    'teacher chahiye', 'math', 'science', 'english', 'home tutor',
-    'coaching', 'class', 'parhai'],
-};
-
-// ── Greeting detection ──
-const GREETING_PATTERNS = [
-  /^(hey|hi|hello|salam|assalam|as-?salamu?|salam-?u?-?alaikum|aoa|asc)[\s!.,]*$/i,
-  /^(kya hal|kaise ho|sup|yo|hola|good morning|good evening)[\s!.,]*$/i,
+// ─── Context-aware thinking labels (lightweight UX heuristic) ────
+const SERVICE_HINT_WORDS = [
+  'ac', 'plumber', 'electrician', 'tutor', 'cleaner', 'carpenter',
+  'mechanic', 'beautician', 'repair', 'fix', 'chahiye', 'technician',
+  'service', 'book', 'find', 'dhoondo', 'provider',
+];
+const BOOKING_HINT_WORDS = [
+  'confirm', 'haan', 'yes', 'book karo', 'book kar do', 'proceed',
+  'ji', 'thik hai', 'ok', 'sure', 'go ahead',
+];
+const SELECTION_HINT_WORDS = [
+  'first', 'second', 'third', 'pehla', 'dosra', 'teesra',
+  'nearest', 'best', 'closest', 'wala', '1st', '2nd', '3rd',
 ];
 
-const LOCATION_KEYWORDS: string[] = [
-  'g-13', 'g-11', 'g-10', 'g-9', 'g-8', 'g-7', 'g-6',
-  'f-10', 'f-11', 'f-8', 'f-7', 'f-6',
-  'i-8', 'i-10', 'i-14', 'i-9',
-  'e-11', 'e-7',
-  'blue area', 'bahria town', 'dha', 'rawalpindi', 'saddar',
-  'satellite town', 'sargodha', 'lahore', 'karachi', 'islamabad',
-  'peshawar', 'faisalabad', 'multan', 'sialkot', 'gujranwala',
-  'pwd', 'johar town', 'model town', 'gulberg', 'defence',
-  'clifton', 'nazimabad', 'north nazimabad', 'korangi',
-];
-
-function detectCategory(text: string): string | null {
+function getThinkingLabels(text: string): string[] {
   const lower = text.toLowerCase();
-  for (const [category, keywords] of Object.entries(SERVICE_KEYWORDS)) {
-    if (keywords.some((kw) => lower.includes(kw))) return category;
+  if (BOOKING_HINT_WORDS.some(w => lower.includes(w))) {
+    return ['Booking details confirm kar raha hoon...', 'Provider se check kar raha hoon...', 'Booking create ho rahi hai...'];
   }
-  return null;
-}
-
-function detectLocation(text: string): string | null {
-  const lower = text.toLowerCase();
-  for (const loc of LOCATION_KEYWORDS) {
-    if (lower.includes(loc)) {
-      // Capitalize first letter of each word
-      return loc.replace(/\b\w/g, (c) => c.toUpperCase());
-    }
+  if (SELECTION_HINT_WORDS.some(w => lower.includes(w))) {
+    return ['Provider select kar raha hoon...', 'Details check kar raha hoon...'];
   }
-  return null;
-}
-
-const OUT_OF_CONTEXT_PATTERNS = [
-  /politic/i, /weather/i, /news/i, /joke/i, /story/i,
-  /who are you/i, /what are you/i, /game/i, /movie/i,
-  /song/i, /cricket/i, /football/i, /recipe/i, /cook/i,
-];
-
-function isServiceRelated(text: string): boolean {
-  const lower = text.toLowerCase();
-  const serviceWords = ['find', 'book', 'need', 'want', 'looking', 'chahiye', 'chahye',
-    'technician', 'service', 'provider', 'repair', 'fix', 'install', 'help',
-    'karo', 'karwao', 'bulao', 'bhejo', 'milao', 'dhoondo', 'available',
-    ...Object.values(SERVICE_KEYWORDS).flat(),
-    ...LOCATION_KEYWORDS,
-  ];
-  return serviceWords.some((w) => lower.includes(w));
-}
-
-function isOutOfContext(text: string): boolean {
-  return OUT_OF_CONTEXT_PATTERNS.some((p) => p.test(text)) && !isServiceRelated(text);
-}
-
-// ── Time detection ──
-const TIME_KEYWORDS: Record<string, string> = {
-  'aaj subah': 'Today Morning', 'aaj dopahar': 'Today Afternoon',
-  'aaj shaam': 'Today Evening', 'aaj raat': 'Tonight',
-  'kal subah': 'Tomorrow Morning', 'kal dopahar': 'Tomorrow Afternoon',
-  'kal shaam': 'Tomorrow Evening',
-  'today morning': 'Today Morning', 'today afternoon': 'Today Afternoon',
-  'today evening': 'Today Evening', 'tonight': 'Tonight',
-  'tomorrow morning': 'Tomorrow Morning', 'tomorrow afternoon': 'Tomorrow Afternoon',
-  'tomorrow evening': 'Tomorrow Evening', 'tomorrow': 'Tomorrow',
-  'today': 'Today', 'aaj': 'Today', 'kal': 'Tomorrow',
-  'abhi': 'Now', 'right now': 'Now', 'now': 'Now', 'asap': 'ASAP',
-  'jaldi': 'ASAP', 'urgent': 'ASAP',
-  'morning': 'Morning', 'afternoon': 'Afternoon', 'evening': 'Evening',
-  'subah': 'Morning', 'dopahar': 'Afternoon', 'shaam': 'Evening',
-};
-
-function detectTime(text: string): string | null {
-  const lower = text.toLowerCase();
-  // Check longer phrases first (e.g., "aaj subah" before "aaj")
-  const sorted = Object.keys(TIME_KEYWORDS).sort((a, b) => b.length - a.length);
-  for (const key of sorted) {
-    if (lower.includes(key)) return TIME_KEYWORDS[key];
+  if (SERVICE_HINT_WORDS.some(w => lower.includes(w))) {
+    return ['Aapki request samajh raha hoon...', 'Providers dhoond raha hoon...', 'Best matches rank kar raha hoon...', 'Availability check kar raha hoon...'];
   }
-  return null;
-}
-
-interface ConversationContext {
-  category: string | null;
-  location: string | null;        // formatted: "area, city" or just "city"
-  time: string | null;
-  // Extended booking draft fields
-  area: string | null;            // raw area from location picker
-  city: string | null;            // raw city from location picker
-  latitude: number | null;
-  longitude: number | null;
-  originalUserPrompt: string | null;
-  language: string | null;        // 'Roman Urdu' | 'Urdu' | 'English'
+  return ['Ustad G soch raha hai...', 'Aapki baat samajh raha hoon...'];
 }
 
 const INITIAL_MESSAGES: ChatMessage[] = [{
@@ -312,58 +253,6 @@ function WaveformBars({ isActive }: { isActive: boolean }) {
   );
 }
 
-// ─── Build trace steps ──────────────────────────────────────────────
-function buildTraceSteps(result: any): TraceStep[] {
-  const steps: TraceStep[] = [];
-  const hasCat = result.intent?.serviceType;
-  const hasLoc = result.intent?.area || result.intent?.city;
-  const hasProviders = result.providers?.length > 0;
-
-  steps.push({
-    id: '1', icon: 'message-circle', status: 'done',
-    label: 'Understanding your request...',
-  });
-
-  if (hasCat) {
-    steps.push({
-      id: '2', icon: 'tag', status: 'done',
-      label: `Service detected: ${result.intent.serviceType}`,
-    });
-  }
-
-  if (hasLoc) {
-    steps.push({
-      id: '3', icon: 'map-pin', status: 'done',
-      label: `Location: ${[result.intent.area, result.intent.city].filter(Boolean).join(', ')}`,
-    });
-  }
-
-  if (hasCat && hasLoc) {
-    steps.push({
-      id: '4', icon: 'search', status: 'done',
-      label: 'Searching nearby providers...',
-    });
-    steps.push({
-      id: '5', icon: 'bar-chart-2', status: 'done',
-      label: 'Ranking by trust, rating & distance...',
-    });
-  }
-
-  if (hasProviders) {
-    steps.push({
-      id: '6', icon: 'check-circle', status: 'done',
-      label: `${result.providers.length} provider${result.providers.length > 1 ? 's' : ''} found`,
-    });
-  } else if (hasCat && hasLoc) {
-    steps.push({
-      id: '6', icon: 'alert-circle', status: 'error',
-      label: 'No providers available in this area',
-    });
-  }
-
-  return steps;
-}
-
 // ─── Main Screen ──────────────────────────────────────────────────
 export default function AIChatScreen() {
   const router = useRouter();
@@ -394,17 +283,19 @@ export default function AIChatScreen() {
     return () => { showSub.remove(); hideSub.remove(); };
   }, []);
 
-  // Bottom padding: when keyboard closed, need space for floating tab bar
-  // tab bar height (64) + bottom margin (16) + safe area
   const TAB_BAR_CLEARANCE = 64 + 16 + insets.bottom;
 
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
+  const [collapsedActions, setCollapsedActions] = useState<Record<string, boolean>>({});
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [thinkingLabel, setThinkingLabel] = useState('Thinking...');
+  // Track user's selected location for provider searches
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>();
 
-  // ── Dynamic categories from DB (single source of truth for UI) ──
+
+  // ── Dynamic categories from DB (for quick chips only) ──
   const [dynamicCategories, setDynamicCategories] = useState<string[]>(PARSER_CATEGORIES);
   useEffect(() => {
     const fetchCategories = async () => {
@@ -416,60 +307,100 @@ export default function AIChatScreen() {
         if (data && data.length > 0) {
           const names = data.map((c: any) => c.name);
           setDynamicCategories(names);
-          // Also update the initial greeting message's chips
+          // Update initial greeting chips
           setMessages((prev) => prev.map((m) =>
             m.id === '0' ? { ...m, suggestedActions: names } : m
           ));
-          if (__DEV__) console.log('[AIChatScreen] Categories loaded from DB:', data.length);
+
         }
       } catch (e) {
-        if (__DEV__) console.warn('[AIChatScreen] Category fetch failed, using parser fallback:', e);
+
       }
     };
     fetchCategories();
   }, []);
 
-  // ── Conversation context / booking draft (remembers collected fields) ──
-  const EMPTY_CTX: ConversationContext = {
-    category: null, location: null, time: null,
-    area: null, city: null, latitude: null, longitude: null,
-    originalUserPrompt: null, language: null,
-  };
-  const convCtx = useRef<ConversationContext>({ ...EMPTY_CTX });
+  // ── New Chat: reset conversation ──
+  const handleNewChat = useCallback(() => {
+    // Reset messages to initial greeting with fresh categories
+    setMessages([{
+      id: '0',
+      role: 'assistant',
+      text: 'Assalam-u-Alaikum! 👋\n\nMain aapka AI Service Assistant hoon. Batayein aapko kya service chahiye — main best trusted providers dhoond kar dikhaon ga!',
+      timestamp: new Date(),
+      suggestedActions: dynamicCategories,
+    }]);
+    setInput('');
+    setIsSending(false);
+    // Scroll to top after reset
+    setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
 
-  // ── Booking flow state (tracks provider selection + confirmation) ──
-  const bookingFlow = useRef<BookingFlowState>(createInitialBookingState());
+  }, [dynamicCategories]);
 
-  const [isRecording, setIsRecording] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState<'idle' | 'recording' | 'processing'>('idle');
-  const [recordingSecs, setRecordingSecs] = useState(0);
-  const recordingRef = useRef<Audio.Recording | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Voice-to-text: record → transcribe → send as chat
+  const {
+    isRecording: isVoiceRecording,
+    isTranscribing,
+    recordingDuration,
+    startRecording,
+    stopAndTranscribe,
+    cancelRecording,
+  } = useVoiceToText();
+  const isRecording = isVoiceRecording; // used in input bar style
   const [showMapPicker, setShowMapPicker] = useState(false);
 
+  // Build conversation history for context — enriched with structured data context
   const getHistory = useCallback(
     (): ConversationMessage[] =>
-      messages.filter((m) => m.id !== '0').slice(-10).map((m) => ({ role: m.role, content: m.text })),
+      messages
+        .filter((m) => m.id !== '0')        // Exclude initial greeting
+        .filter((m) => !m.isLoading)         // Exclude loading/skeleton messages
+        .slice(-8)                           // Keep last 8 messages for context
+        .map((m) => {
+          let content = m.text || '';
+
+          // Enrich assistant messages with structured context so the LLM
+          // knows what cards/actions were shown to the user
+          if (m.role === 'assistant') {
+            if (m.bookingConfirm) {
+              const bc = m.bookingConfirm;
+              content += ` [Showed booking confirmation card: ${bc.providerName} for ${bc.serviceType} at ${bc.location}, ${bc.time}]`;
+            }
+            if (m.bookingSuccess) {
+              const bs = m.bookingSuccess;
+              content += ` [Booking confirmed: ${bs.bookingCode} with ${bs.providerName} for ${bs.serviceType}]`;
+            }
+            if (m.cancelledBooking) {
+              content += ` [Booking cancelled: ${m.cancelledBooking.booking_code}]`;
+            }
+            if (m.userBookings && m.userBookings.length > 0) {
+              content += ` [Showed ${m.userBookings.length} booking(s)]`;
+            }
+          }
+
+          // Skip messages that are still empty after enrichment
+          if (!content.trim()) return null;
+
+          return { role: m.role, content };
+        })
+        .filter(Boolean) as ConversationMessage[],
     [messages]
   );
 
-  // ── Thinking label animation ──
+  // ── Context-aware thinking label animation ──
   useEffect(() => {
     if (!isSending) return;
-    const labels = [
-      'Aapki request samajh raha hoon...',
-      'Service category detect kar raha hoon...',
-      'Location resolve kar raha hoon...',
-      'Providers dhoond raha hoon...',
-      'Best matches rank kar raha hoon...',
-    ];
     let i = 0;
     const id = setInterval(() => {
+      // Use stored labels from handleSend
+      const labels = thinkingLabelsRef.current;
       i = (i + 1) % labels.length;
       setThinkingLabel(labels[i]);
     }, 1800);
     return () => clearInterval(id);
   }, [isSending]);
+
+  const thinkingLabelsRef = useRef<string[]>(['Thinking...']);
 
   // ── Helper: add an AI reply ──
   const addAiMsg = (msg: Partial<ChatMessage>) => {
@@ -492,219 +423,63 @@ export default function AIChatScreen() {
     return `${area}, ${city}`;
   };
 
-  // ── Central missing-slots checker (single source of truth) ──
-  const getMissingSlots = (draft: ConversationContext): string[] => {
-    const missing: string[] = [];
-    if (!draft.category) missing.push('service');
-    if (!draft.time) missing.push('time');
-    const hasLocation = draft.location || draft.area || draft.city ||
-      (draft.latitude != null && draft.longitude != null);
-    if (!hasLocation) missing.push('location');
-    return missing;
-  };
+  // ─── Animated agent progress (shown while waiting) ──────────────
+  const showLoadingProgress = (text: string) => {
+    const isServiceReq = SERVICE_HINT_WORDS.some(w => text.toLowerCase().includes(w));
 
-  // ── Ask only for what's actually missing (never generic) ──
-  const askForMissingSlots = (draft: ConversationContext): void => {
-    const missing = getMissingSlots(draft);
+    if (isServiceReq) {
+      // Show agent progress steps + skeleton cards
+      const progressSteps: AgentStep[] = [
+        { id: 'lp1', icon: 'message-circle', title: 'Understanding your request...', details: [], status: 'active' },
+        { id: 'lp2', icon: 'search', title: 'Searching providers...', details: [], status: 'pending' },
+        { id: 'lp3', icon: 'bar-chart-2', title: 'Ranking by trust & distance...', details: [], status: 'pending' },
+      ];
+      const progressMsgId = `loading-${Date.now()}`;
 
-    if (__DEV__) {
-      console.log('[SlotGuard] before_assistant_response:', {
-        bookingDraft: { ...draft },
-        missingSlots: missing,
-        nextAction: missing.length === 0 ? 'search_providers' : `ask_${missing[0]}`,
-        shouldAskQuestion: missing.length > 0,
-      });
-    }
-
-    if (missing.length === 0) {
-      // ALL slots filled → search immediately, don't ask anything
-      runProviderSearch(draft.category!, draft.location!, draft.time!);
-      return;
-    }
-
-    // Ask only for the FIRST missing slot
-    if (missing.includes('service')) {
-      addAiMsg({
-        text: draft.location
-          ? `📍 Location confirmed: **${draft.location}**\n\nKaunsi service chahiye aapko?`
-          : 'Kaunsi service chahiye aapko? Neeche se select karein:',
-        suggestedActions: dynamicCategories,
-      });
-    } else if (missing.includes('location')) {
-      addAiMsg({
-        text: draft.time
-          ? `**${draft.category}** ke liye **${draft.time}** — aap kis area mein hain? Map se select karein ya area ka naam likhein:`
-          : `**${draft.category}** ke liye best providers dhoondta hoon 📍\n\nAap kis area mein hain? Map se select karein ya area ka naam likhein:`,
-        suggestedActions: ['📍 Select from Map'],
-      });
-    } else if (missing.includes('time')) {
-      addAiMsg({
-        text: `**${draft.category}** — **${draft.location}** mein dhoond raha hoon 👍\n\nKab chahiye aapko service?`,
-        suggestedActions: ['Abhi / ASAP', 'Aaj subah', 'Aaj shaam', 'Kal subah', 'Kal dopahar'],
-      });
-    }
-  };
-
-  // ─── Internal provider search (no user message created) ─────────
-  // IMPORTANT: This function is ONLY called when all 3 slots are filled.
-  // If the backend returns a clarification, we must NOT pass it through —
-  // we treat it as "no providers found" since our local draft is complete.
-  const runProviderSearch = async (category: string, location: string, time: string) => {
-    // Guard: double-check slots are filled (should always be true)
-    if (!category || !location || !time) {
-      if (__DEV__) console.warn('[runProviderSearch] Called with missing slots — aborting.', { category, location, time });
-      askForMissingSlots(convCtx.current);
-      return;
-    }
-
-    setIsSending(true);
-    setThinkingLabel('Aapki request samajh raha hoon...');
-
-    // Build animated progress steps
-    const progressStepsData: AgentStep[] = [
-      { id: 'p1', icon: 'message-circle', title: 'Understanding your request...', details: [], status: 'active' },
-      { id: 'p2', icon: 'tag', title: `Detecting service: ${category}`, details: [], status: 'pending' },
-      { id: 'p3', icon: 'map-pin', title: `Checking location: ${location}`, details: ['Searching area', 'Calculating nearby areas'], status: 'pending' },
-      { id: 'p4', icon: 'search', title: 'Searching verified providers...', details: ['Looking for active providers', 'Filtering by availability', 'Removing unavailable'], status: 'pending' },
-      { id: 'p5', icon: 'bar-chart-2', title: 'Ranking best matches...', details: ['Sorting by distance', 'Checking rating', 'Checking completed jobs', 'Checking response time'], status: 'pending' },
-      { id: 'p6', icon: 'check-circle', title: 'Showing best providers...', details: [], status: 'pending' },
-    ];
-    const detectedEntities: DetectedEntity[] = [
-      { label: 'Service', value: category, icon: 'tool' },
-      { label: 'Location', value: location, icon: 'map-pin' },
-      { label: 'Time', value: time, icon: 'clock' },
-      { label: 'Language', value: convCtx.current.language || 'Roman Urdu', icon: 'globe' },
-    ];
-
-    const progressMsgId = (Date.now() + 1).toString();
-    setMessages((p) => [...p, {
-      id: progressMsgId, role: 'assistant' as const, timestamp: new Date(),
-      text: '', agentSteps: [...progressStepsData], detectedEntities,
-    }]);
-
-    const animateStep = (stepIdx: number, status: AgentStepStatus) => {
-      setMessages((prev) => prev.map((m) => {
-        if (m.id !== progressMsgId || !m.agentSteps) return m;
-        const updated = m.agentSteps.map((s, i) =>
-          i === stepIdx ? { ...s, status } : i < stepIdx ? { ...s, status: 'completed' as AgentStepStatus } : s
-        );
-        return { ...m, agentSteps: updated };
-      }));
-    };
-
-    await new Promise((r) => setTimeout(r, 400));
-    animateStep(0, 'completed'); animateStep(1, 'active');
-    await new Promise((r) => setTimeout(r, 500));
-    animateStep(1, 'completed'); animateStep(2, 'active');
-    await new Promise((r) => setTimeout(r, 600));
-    animateStep(2, 'completed'); animateStep(3, 'active');
-
-    // Internal search query — never shown to user
-    const internalQuery = `Find ${category} in ${location} for ${time}`;
-    if (__DEV__) {
-      console.log('[AgentSearch] Internal query (hidden from user):', {
-        internalSearchQuery: internalQuery,
-        visibleToUser: false,
-        bookingDraft: { service: category, location, time },
-        missingSlots: [],
-        providerSearchSource: 'real_database',
-      });
-    }
-
-    try {
-      const result = await orchestrateRequest(internalQuery, undefined, getHistory());
-      let aiMsg: ChatMessage;
-      let shouldResetCtx = false;
-
-      if (__DEV__) {
-        console.log('[AgentSearch] Backend response:', {
-          status: result.status,
-          providerCount: result.providers?.length || 0,
-          hasClarification: !!result.clarificationQuestion,
-          clarification: result.clarificationQuestion,
-          suggestedActions: result.suggestedActions,
-        });
-      }
-
-      animateStep(3, 'completed'); animateStep(4, 'active');
-      await new Promise((r) => setTimeout(r, 500));
-      animateStep(4, 'completed'); animateStep(5, 'active');
-      await new Promise((r) => setTimeout(r, 400));
-
-      if (result.providers?.length) {
-        // ── Providers found (regardless of status) ──
-        animateStep(5, 'completed');
-        setMessages((prev) => prev.map((m) => {
-          if (m.id !== progressMsgId || !m.agentSteps) return m;
-          const updated = m.agentSteps.map((s, i) =>
-            i === 5 ? { ...s, status: 'completed' as AgentStepStatus, title: `${result.providers!.length} providers found` } : { ...s, status: 'completed' as AgentStepStatus }
-          );
-          return { ...m, agentSteps: updated };
-        }));
-
-        const traceSteps = buildTraceSteps(result);
-        const topProviders = result.providers.slice(0, 4);
-
-        bookingFlow.current = {
-          ...createInitialBookingState(),
-          lastProviders: topProviders,
-          stage: 'awaiting_selection',
-          parsedIntent: { serviceType: category, location, time, originalPrompt: internalQuery },
-        };
-
-        aiMsg = {
-          id: (Date.now() + 2).toString(), role: 'assistant', timestamp: new Date(),
-          text: `🎉 **${location}** mein **${topProviders.length}** trusted **${category}** mil gaye hain!\n\nKaunsa provider book karna chahein ge? Aap **first, second, third** ya provider ka naam bol saktay hain.`,
-          traceSteps, providers: topProviders,
-          action: { type: 'view_providers', providers: JSON.stringify(result.providers), sessionId: result.sessionId || '', intent: JSON.stringify(result.intent || {}) },
-          suggestedActions: ['First wala book karo', 'Best rated wala', 'Nearest wala'],
-        };
-        shouldResetCtx = true;
-      } else {
-        // ── No providers found OR backend returned clarification ──
-        // Since we have ALL slots filled, we NEVER ask "what service/where/when"
-        // Instead, show a proper no-providers message
-        animateStep(5, 'failed');
-
-        if (__DEV__ && result.clarificationQuestion) {
-          console.warn('[AgentSearch] Backend returned clarification but all slots are filled — suppressing:', {
-            suppressed: result.clarificationQuestion,
-            suppressedActions: result.suggestedActions,
-            reason: 'All 3 required slots (service, location, time) are already filled locally.',
-          });
-        }
-
-        const traceSteps = buildTraceSteps(result);
-        aiMsg = {
-          id: (Date.now() + 2).toString(), role: 'assistant', timestamp: new Date(),
-          text: `Maaf kijiye 😔 **${location}** mein **${category}** abhi available nahi hain **${time}** ke liye.\n\nDoosra area ya time try karein?`,
-          traceSteps: traceSteps.length > 0 ? traceSteps : undefined,
-          isEmpty: true,
-          suggestedActions: ['Doosra area try karein', 'Doosra time', 'Doosri service'],
-        };
-        shouldResetCtx = true;
-        bookingFlow.current = createInitialBookingState();
-      }
-
-      setMessages((p) => [...p, aiMsg]);
-      if (shouldResetCtx) convCtx.current = { ...EMPTY_CTX };
-    } catch (err) {
-      if (__DEV__) console.error('[AgentSearch] Error:', err);
-      animateStep(3, 'failed');
       setMessages((p) => [...p, {
-        id: (Date.now() + 2).toString(), role: 'assistant', timestamp: new Date(),
-        text: 'Kuch galat ho gaya 😔 Dobara try karein please.',
-        suggestedActions: ['Dobara try karein'],
+        id: progressMsgId, role: 'assistant' as const, timestamp: new Date(),
+        text: '', agentSteps: [...progressSteps], isLoading: true,
       }]);
-    } finally {
-      setIsSending(false);
+
+      // Animate steps progressively
+      const stepTimers = [
+        setTimeout(() => {
+          setMessages((prev) => prev.map((m) => {
+            if (m.id !== progressMsgId || !m.agentSteps) return m;
+            return { ...m, agentSteps: m.agentSteps.map((s, i) =>
+              i === 0 ? { ...s, status: 'completed' as AgentStepStatus } :
+              i === 1 ? { ...s, status: 'active' as AgentStepStatus } : s
+            )};
+          }));
+        }, 600),
+        setTimeout(() => {
+          setMessages((prev) => prev.map((m) => {
+            if (m.id !== progressMsgId || !m.agentSteps) return m;
+            return { ...m, agentSteps: m.agentSteps.map((s, i) =>
+              i <= 1 ? { ...s, status: 'completed' as AgentStepStatus } :
+              i === 2 ? { ...s, status: 'active' as AgentStepStatus } : s
+            )};
+          }));
+        }, 1400),
+      ];
+
+      return { progressMsgId, stepTimers };
     }
+
+    return { progressMsgId: null, stepTimers: [] };
   };
 
-  // ── Send — smart conversational flow (Roman Urdu + English) ──
+  // ─── SEND — All intelligence delegated to server LLM ────────────
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText || input).trim();
     if (!text || isSending) return;
+
+    // Intercept new service flow to instantly clear history and start fresh
+    const cleanText = text.toLowerCase().trim();
+    if (['naya service', 'naya service dhundo', 'new service', 'new service request', 'clear history', 'reset chat'].includes(cleanText)) {
+      handleNewChat();
+      return;
+    }
 
     // Intercept map picker action
     if (text === '📍 Select from Map') {
@@ -712,249 +487,188 @@ export default function AIChatScreen() {
       return;
     }
 
-    // Intercept View Booking action
-    if (text === 'View Booking' && bookingFlow.current.bookingResult?.id) {
-      router.push({
-        pathname: '/booking-detail',
-        params: { bookingId: bookingFlow.current.bookingResult.id },
-      } as any);
-      return;
+    // Intercept View Booking navigation
+    if (text === 'View Booking') {
+      // Find the last booking success in messages
+      const lastBooking = [...messages].reverse().find(m => m.bookingSuccess?.bookingId);
+      if (lastBooking?.bookingSuccess?.bookingId) {
+        router.push({
+          pathname: '/booking-detail',
+          params: { bookingId: lastBooking.bookingSuccess.bookingId },
+        } as any);
+        return;
+      }
     }
 
-    // Reset booking flow on "Book Another Service"
-    if (text === 'Book Another Service') {
-      bookingFlow.current = createInitialBookingState();
+    // ── Intercept booking confirmation (from chips, buttons, or typed text) ──
+    // ONLY intercept when there's a pending bookingConfirm card in the conversation.
+    // Otherwise, let the message flow to the server for proper AI handling
+    // (e.g., "yes" to "do you need a mechanic?" should NOT be intercepted here).
+    if (!text.startsWith('__CONFIRM_BOOKING__')) {
+      // First check if there's a pending booking confirmation card at all
+      const lastConfirm = [...messages].reverse().find(m => m.bookingConfirm?.providerId);
+      if (lastConfirm?.bookingConfirm?.providerId) {
+        // Only intercept explicit booking confirmation phrases
+        const bookingConfirmPhrases = ['haan confirm karo', 'confirm karo', 'book karo', 'confirm booking', 'booking confirm'];
+        const generalConfirmPhrases = ['haan', 'ji haan', 'bilkul', 'yes', 'sure', 'ok', 'theek hai', 'kar do', 'go ahead', 'chalo theek hai', 'done'];
+        const lowerText = text.toLowerCase().trim();
+        const isBookingConfirm = bookingConfirmPhrases.some(p => lowerText === p) ||
+          generalConfirmPhrases.some(p => lowerText === p);
+        if (isBookingConfirm) {
+          const bc = lastConfirm.bookingConfirm;
+          const confirmMsg = `__CONFIRM_BOOKING__:${bc.providerId}:${bc.slotId || ''}:${bc.serviceType}:${bc.time}:${bc.location}`;
+
+          return handleSend(confirmMsg);
+        }
+      }
     }
 
+    // Add user message — show friendly text for structured booking confirmations
+    const displayText = text.startsWith('__CONFIRM_BOOKING__') ? 'Booking confirm karo ✅' : text;
     const userMsg: ChatMessage = {
-      id: Date.now().toString(), role: 'user', text, timestamp: new Date(),
+      id: Date.now().toString(), role: 'user', text: displayText, timestamp: new Date(),
     };
     setMessages((p) => [...p, userMsg]);
     if (!overrideText) setInput('');
 
-    // ── Booking Flow Intercept: Provider Selection ──
-    if (bookingFlow.current.stage === 'awaiting_selection' && isBookingRelatedMessage(text)) {
-      const selection = parseProviderSelection(text, bookingFlow.current.lastProviders);
-      if (selection) {
-        bookingFlow.current.selectedProvider = selection.provider;
-        bookingFlow.current.selectionMethod = selection.selectionMethod;
-        bookingFlow.current.stage = 'awaiting_confirmation';
-        const intent = bookingFlow.current.parsedIntent;
+    // Set context-aware thinking labels
+    const labels = getThinkingLabels(text);
+    thinkingLabelsRef.current = labels;
+    setThinkingLabel(labels[0]);
+    setIsSending(true);
+
+    // Show animated progress (for service requests)
+    const { progressMsgId, stepTimers } = showLoadingProgress(text);
+
+    try {
+      // ── Send to server LLM agent ──
+      const { profile } = useAuthStore.getState();
+      const userContext = profile ? {
+        city: profile.city || undefined,
+        area: profile.area || undefined,
+        name: profile.full_name || undefined,
+      } : undefined;
+      const history = getHistory();
+
+
+      const result = await orchestrateRequest(text, userLocation, history, userContext);
+
+
+
+      // Clear step timers
+      stepTimers.forEach(t => clearTimeout(t));
+
+      // Remove loading progress message
+      if (progressMsgId) {
+        setMessages((prev) => prev.filter(m => m.id !== progressMsgId));
+      }
+
+      if (result.status === 'failed') {
         addAiMsg({
-          text: `You are booking **${selection.provider.business_name}** for **${intent?.serviceType || 'service'}** ${intent?.time?.toLowerCase() || ''} in **${intent?.location || ''}**. Should I confirm this booking?`,
-          bookingConfirm: {
-            providerName: selection.provider.business_name,
-            serviceType: intent?.serviceType || '',
-            location: intent?.location || '',
-            time: intent?.time || '',
-            rating: selection.provider.rating,
-            distance: selection.provider.distance_text,
-            priceMin: selection.provider.price_min,
-            priceMax: selection.provider.price_max,
-            verified: selection.provider.verified,
-          },
-          suggestedActions: ['Haan confirm', 'Cancel'],
+          text: result.message || 'Kuch galat ho gaya 😔 Dobara try karein please.',
+          suggestedActions: ['Dobara try karein'],
         });
-        if (__DEV__) console.log('[AgentBookingFlow]', createDebugLog('chat', bookingFlow.current, ['selection']));
         return;
       }
-    }
 
-    // ── Booking Flow Intercept: Confirmation ──
-    if (bookingFlow.current.stage === 'awaiting_confirmation') {
-      const confirmation = parseConfirmation(text);
-      if (confirmation === 'confirm' && bookingFlow.current.selectedProvider && bookingFlow.current.parsedIntent) {
-        bookingFlow.current.stage = 'booking';
-        setIsSending(true);
-        setThinkingLabel('Booking create ho raha hai...');
-        try {
-          const result = await executeBooking({
-            provider: bookingFlow.current.selectedProvider,
-            serviceType: bookingFlow.current.parsedIntent.serviceType,
-            location: bookingFlow.current.parsedIntent.location,
-            time: bookingFlow.current.parsedIntent.time,
-            originalPrompt: bookingFlow.current.parsedIntent.originalPrompt,
-          });
-          if (result.success && result.booking) {
-            bookingFlow.current.stage = 'done';
-            bookingFlow.current.bookingResult = result.booking;
-            addAiMsg({
-              text: result.booking.status === 'confirmed'
-                ? `Your booking with **${result.booking.provider_name}** is confirmed for ${bookingFlow.current.parsedIntent.time.toLowerCase()}! 🎉`
-                : `Your booking request has been sent to **${result.booking.provider_name}**. You will be notified once the provider confirms.`,
-              bookingSuccess: {
-                providerName: result.booking.provider_name,
-                serviceType: result.booking.service_category,
-                location: bookingFlow.current.parsedIntent.location,
-                time: bookingFlow.current.parsedIntent.time,
-                bookingCode: result.booking.booking_code,
-                status: result.booking.status,
-                bookingId: result.booking.id,
-              },
-              suggestedActions: ['View Booking', 'Book Another Service'],
-            });
-          } else {
-            bookingFlow.current.stage = 'awaiting_selection';
-            addAiMsg({
-              text: result.error || 'Booking create nahi ho saka 😔 Kya aap doosra provider try karna chahein ge?',
-              suggestedActions: ['Doosra provider', 'Cancel'],
-            });
-          }
-        } catch {
-          bookingFlow.current.stage = 'error';
-          addAiMsg({ text: 'Booking mein error aa gaya 😔 Dobara try karein.', suggestedActions: ['Dobara try karein'] });
-        } finally {
-          setIsSending(false);
+      // ── Build assistant message from structured response ──
+      const aiMsg: Partial<ChatMessage> = {
+        text: result.message || '',
+        suggestedActions: result.suggestedActions,
+        usedProvider: result.usedProvider,
+        debugInfo: result.debugInfo,
+      };
+
+      // Provider results
+      if (result.providers && result.providers.length > 0) {
+        aiMsg.providers = result.providers;
+        aiMsg.action = {
+          type: 'view_providers',
+          providers: JSON.stringify(result.providers),
+          sessionId: result.sessionId || '',
+          intent: '',
+        };
+        // Build agent steps from server response
+        if (result.agentSteps) {
+          aiMsg.agentSteps = result.agentSteps.map((s, i) => ({
+            id: `as-${i}`,
+            icon: (i === 0 ? 'message-circle' : i === 1 ? 'search' : 'check-circle') as FeatherIcon,
+            title: s.title,
+            details: [],
+            status: (s.status === 'completed' ? 'completed' : s.status === 'failed' ? 'failed' : 'completed') as AgentStepStatus,
+          }));
         }
-        if (__DEV__) console.log('[AgentBookingFlow]', createDebugLog('chat', bookingFlow.current, ['booking']));
-        return;
-      } else if (confirmation === 'cancel') {
-        bookingFlow.current.stage = 'awaiting_selection';
-        bookingFlow.current.selectedProvider = null;
-        addAiMsg({
-          text: 'Booking cancel kar diya. Kya aap doosra provider select karna chahein ge? Aap first, second, third ya provider ka naam bol saktay hain.',
-          suggestedActions: ['First wala', 'Second wala', 'Best rated wala', 'Nearest wala'],
-        });
-        return;
       }
-    }
 
-    // ── Step 0: Greeting → show all 8 categories ──
-    const isGreeting = GREETING_PATTERNS.some((pat) => pat.test(text.trim()));
-    if (isGreeting) {
+      // Booking confirmation card
+      if (result.bookingConfirm) {
+        aiMsg.bookingConfirm = {
+          providerName: result.bookingConfirm.providerName,
+          providerId: result.bookingConfirm.providerId,
+          serviceType: result.bookingConfirm.serviceType,
+          location: result.bookingConfirm.location,
+          time: result.bookingConfirm.time,
+          slotId: result.bookingConfirm.slotId,
+          rating: result.bookingConfirm.rating,
+          distance: result.bookingConfirm.distance,
+          priceMin: result.bookingConfirm.priceMin,
+          priceMax: result.bookingConfirm.priceMax,
+          verified: result.bookingConfirm.verified,
+        };
+        // Don't show providers list when we have a booking confirmation
+        aiMsg.providers = undefined;
+      }
+
+      // Booking success card
+      if (result.booking) {
+        aiMsg.bookingSuccess = {
+          providerName: result.booking.provider_name,
+          serviceType: result.booking.service_category,
+          location: '',
+          time: result.booking.time,
+          bookingCode: result.booking.booking_code,
+          status: result.booking.status,
+          bookingId: result.booking.id,
+        };
+      }
+
+      // User booking history cards
+      if (result.userBookings && result.userBookings.length > 0) {
+        aiMsg.userBookings = result.userBookings;
+      }
+
+      // Cancelled booking result
+      if (result.cancelledBooking) {
+        aiMsg.cancelledBooking = result.cancelledBooking;
+      }
+
+      // Empty state
+      if (result.providers && result.providers.length === 0) {
+        aiMsg.isEmpty = true;
+      }
+
+      addAiMsg(aiMsg);
+    } catch (err) {
+      // Clear step timers
+      stepTimers.forEach(t => clearTimeout(t));
+      if (progressMsgId) {
+        setMessages((prev) => prev.filter(m => m.id !== progressMsgId));
+      }
+
+
       addAiMsg({
-        text: 'Walaikum Assalam! 👋\n\nBatayein aapko kya kaam karwana hai? Neeche se select karein ya apni problem detail mein likhein:',
-        suggestedActions: dynamicCategories,
+        text: 'Kuch galat ho gaya 😔 Dobara try karein please.',
+        suggestedActions: ['Dobara try karein'],
       });
-      return;
-    }
-
-    // ── Step 0b: Out-of-context check ──
-    if (isOutOfContext(text)) {
-      addAiMsg({
-        text: 'Main aapka service booking assistant hoon 😊 Main AC repair, plumber, electrician, cleaner aur bohot si services mein help kar sakta hoon.\n\nBatayein kya service chahiye?',
-        suggestedActions: dynamicCategories,
-      });
-      return;
-    }
-
-    // ── Step 1: Extract ALL entities from this message ──
-    const newCat = detectCategory(text);
-    const newLoc = detectLocation(text);
-    const newTime = detectTime(text);
-    if (newCat) convCtx.current.category = newCat;
-    if (newLoc) convCtx.current.location = newLoc;
-    if (newTime) convCtx.current.time = newTime;
-
-    // Store original user prompt and detect language (only on first entity-bearing message)
-    if ((newCat || newLoc || newTime) && !convCtx.current.originalUserPrompt) {
-      convCtx.current.originalUserPrompt = text;
-      // Simple language detection
-      const hasUrduScript = /[\u0600-\u06FF]/.test(text);
-      const hasRomanUrdu = /\b(chahiye|chahye|karo|karwao|bulao|mujhe|mein|hoon|hai|wala|wali|subah|shaam|dopahar|kal|aaj)\b/i.test(text);
-      convCtx.current.language = hasUrduScript ? 'Urdu' : hasRomanUrdu ? 'Roman Urdu' : 'English';
-    }
-
-    // Use central missing-slots checker
-    const missingSlots = getMissingSlots(convCtx.current);
-
-    if (__DEV__) {
-      console.log('[BookingDraft] After parsing:', {
-        input: text,
-        draft: { ...convCtx.current },
-        missingSlots,
-        nextAction: missingSlots.length === 0 ? 'search_providers' : `ask_${missingSlots[0]}`,
-      });
-    }
-
-    const { category, location, time } = convCtx.current;
-
-    // ── Step 2: No category detected (special handling for unrecognized input) ──
-    if (!category) {
-      const isDetailedMsg = text.length > 15;
-      const isGenericRequest = /\b(help|find|book|need|want|looking|chahiye|chahye|karo|karwao|service|bulao|bhejo|problem|masla|kharab|issue)\b/i.test(text);
-
-      if (isDetailedMsg && !isGenericRequest) {
-        addAiMsg({
-          text: 'Apki problem samajh aa gayi 🤔 Lekin is waqt hamare paas is type ki service available nahi hai.\n\nYeh services hain jo hum offer karte hain:',
-          suggestedActions: dynamicCategories,
-        });
-      } else if (isGenericRequest) {
-        addAiMsg({
-          text: 'Zaroor! 💪 Batayein kaunsi service chahiye aapko?',
-          suggestedActions: dynamicCategories,
-        });
-      } else {
-        addAiMsg({
-          text: 'Main aapko best service providers dhoondne mein help karunga! Neeche se service select karein ya apni problem batayein:',
-          suggestedActions: dynamicCategories,
-        });
-      }
-      return;
-    }
-
-    // ── Steps 3-5: Use central slot checker to ask for missing or search ──
-    // Guard: if all slots filled → search immediately, never ask
-    askForMissingSlots(convCtx.current);
-  };
-
-  // ── Voice ─────────────────────────────────────────────────────
-  const startRecording = async () => {
-    try {
-      const { status } = await Audio.requestPermissionsAsync();
-      if (status !== 'granted') { alert('Microphone permission required.'); return; }
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      const { recording } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-      recordingRef.current = recording;
-      setIsRecording(true); setVoiceStatus('recording'); setRecordingSecs(0);
-      timerRef.current = setInterval(() => setRecordingSecs((s) => s + 1), 1000);
-    } catch { alert('Could not start recording.'); }
-  };
-
-  const stopRecording = async () => {
-    if (!recordingRef.current) return;
-    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-    setIsRecording(false); setVoiceStatus('processing');
-    try {
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
-
-      if (!uri) {
-        console.warn('[Voice] No recording URI');
-        setVoiceStatus('idle'); setRecordingSecs(0);
-        return;
-      }
-
-      console.log('[Voice] Transcribing audio:', uri);
-      const result = await transcribeAudio(uri);
-
-      setVoiceStatus('idle'); setRecordingSecs(0);
-
-      if (result.error || !result.transcript) {
-        console.warn('[Voice] Transcription error:', result.error);
-        // Show error as assistant message
-        setMessages(prev => [...prev, {
-          id: Date.now().toString(),
-          role: 'assistant',
-          text: `Voice transcription failed: ${result.error || 'No speech detected'}. Please try again or type your request.`,
-          timestamp: new Date(),
-        }]);
-        return;
-      }
-
-      console.log(`[Voice] ✅ Transcript: "${result.transcript}"`);
-      // Auto-send the transcribed text as a user message
-      handleSend(result.transcript);
-    } catch (e: any) {
-      console.warn('[Voice] Stop/transcribe error:', e.message);
-      setVoiceStatus('idle'); setRecordingSecs(0);
+    } finally {
+      setIsSending(false);
     }
   };
 
-  const fmt = (s: number) =>
-    `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
+  // ── Voice Call — opens Gemini Live overlay ───────────────────────────────
+  const openVoiceCall = () => {
+    router.push({ pathname: '/gemini-voice' } as any);
+  };
 
   const formatTime = (d: Date) =>
     d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -972,136 +686,254 @@ export default function AIChatScreen() {
               <View style={styles.gAvatarOnline} />
             </View>
             <View style={styles.bubbleWrap}>
-              <View style={[styles.bubble, styles.aiBubble, shadows.sm]}>
-                {/* Trace logs */}
-                {item.traceSteps && item.traceSteps.length > 0 && (
-                  <View style={{ marginBottom: 10 }}>
-                    <AgentTraceLog steps={item.traceSteps} />
-                  </View>
-                )}
+              {/* 1. Speech bubble containing only the text message and the active model badge */}
+              {item.text ? (
+                <View style={[styles.bubble, styles.aiBubble, shadows.sm]}>
 
-                {/* Animated Agent Progress Panel */}
-                {item.agentSteps && item.agentSteps.length > 0 && (
-                  <AgentProgressPanel
-                    steps={item.agentSteps}
-                    entities={item.detectedEntities}
-                  />
-                )}
 
-                {item.text ? <Text style={styles.aiText}>{renderMarkdownText(item.text, styles.aiText)}</Text> : null}
+                  <Text style={styles.aiText}>{renderMarkdownText(item.text, styles.aiText)}</Text>
 
-                {/* Booking Confirmation Card */}
-                {item.bookingConfirm && (
-                  <BookingConfirmCard
-                    providerName={item.bookingConfirm.providerName}
-                    serviceType={item.bookingConfirm.serviceType}
-                    location={item.bookingConfirm.location}
-                    time={item.bookingConfirm.time}
-                    rating={item.bookingConfirm.rating}
-                    distance={item.bookingConfirm.distance}
-                    priceMin={item.bookingConfirm.priceMin}
-                    priceMax={item.bookingConfirm.priceMax}
-                    verified={item.bookingConfirm.verified}
-                    onConfirm={() => handleSend('Haan confirm')}
-                    onCancel={() => handleSend('Cancel')}
-                    isLoading={isSending}
-                  />
-                )}
-
-                {/* Booking Success Card */}
-                {item.bookingSuccess && (
-                  <BookingSuccessCard
-                    providerName={item.bookingSuccess.providerName}
-                    serviceType={item.bookingSuccess.serviceType}
-                    location={item.bookingSuccess.location}
-                    time={item.bookingSuccess.time}
-                    bookingCode={item.bookingSuccess.bookingCode}
-                    status={item.bookingSuccess.status}
-                    onViewBooking={item.bookingSuccess.bookingId ? () => router.push({
-                      pathname: '/booking-detail',
-                      params: { bookingId: item.bookingSuccess!.bookingId },
-                    }) : undefined}
-                  />
-                )}
-
-                {/* Empty state */}
-                {item.isEmpty && (
-                  <View style={styles.emptyCard}>
-                    <View style={styles.emptyIcon}>
-                      <Feather name="map-pin" size={22} color={colors.accent} />
-                    </View>
-                    <Text style={styles.emptyTitle}>No Providers Available</Text>
-                    <Text style={styles.emptyText}>
-                      We couldn't find providers in this area right now. Try a nearby area or different service.
-                    </Text>
-                  </View>
-                )}
-
-                {/* Provider cards */}
-                {item.providers && item.providers.length > 0 && (
-                  <View>
-                    {item.providers.map((p, i) => (
-                      <ChatProviderCard
-                        key={p.id}
-                        rank={i + 1}
-                        businessName={p.business_name}
-                        rating={p.rating}
-                        trustScore={p.trust_score}
-                        distance={p.distance_text}
-                        area={p.area}
-                        completedJobs={p.completed_jobs}
-                        responseTime={p.response_time_minutes}
-                        priceMin={p.price_min}
-                        priceMax={p.price_max}
-                        verified={p.verified}
-                        available={p.available_slots?.length > 0}
-                        recommended={i === 0}
-                        onViewProfile={() => router.push({
-                          pathname: '/provider-detail',
-                          params: { provider: JSON.stringify(p) },
-                        })}
-                        onBook={() => router.push({
-                          pathname: '/provider-detail',
-                          params: { provider: JSON.stringify(p) },
-                        })}
-                      />
-                    ))}
-                  </View>
-                )}
-
-                {/* View all providers */}
-                {item.action?.type === 'view_providers' && (
-                  <Pressable
-                    style={styles.actionBtn}
-                    onPress={() => router.push({
-                      pathname: '/provider-matching',
-                      params: {
-                        providers: item.action!.providers,
-                        sessionId: item.action!.sessionId,
-                        intent: item.action!.intent,
-                      },
-                    })}
-                  >
-                    <Text style={styles.actionBtnText}>View All Matched Providers</Text>
-                    <Feather name="arrow-right" size={14} color={colors.primary} />
-                  </Pressable>
-                )}
-
-                {/* Suggested actions */}
-                {item.suggestedActions && item.suggestedActions.length > 0 && (
-                  <View style={styles.suggestRow}>
-                    {item.suggestedActions.map((a, i) => (
-                      <Pressable key={i} style={styles.chip} onPress={() => handleSend(a)}>
-                        {CATEGORY_EMOJI[a] && (
-                          <Text style={{ fontSize: 14 }}>{CATEGORY_EMOJI[a]}</Text>
+                  {item.suggestedActions && item.suggestedActions.length > 0 && !item.bookingConfirm && (() => {
+                    const isCollapsed = !!collapsedActions[item.id];
+                    return (
+                      <View style={styles.bubbleOptionsContainer}>
+                        <Pressable
+                          style={styles.bubbleOptionsHeader}
+                          onPress={() => setCollapsedActions(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
+                        >
+                          <View style={styles.bubbleOptionsLeft}>
+                            <Feather name="compass" size={11} color="#8A8A8A" />
+                            <Text style={styles.bubbleOptionsTitle}>QUICK OPTIONS</Text>
+                          </View>
+                          <Feather name={isCollapsed ? "chevron-down" : "chevron-up"} size={14} color="#8A8A8A" />
+                        </Pressable>
+                        {!isCollapsed && (
+                          <View style={styles.bubbleSuggestRow}>
+                            {item.suggestedActions.map((a, i) => {
+                              // Defensive: coerce to string in case server returns { type, text } object
+                              const label = typeof a === 'string' ? a : (a as any)?.text ?? (a as any)?.label ?? String(a);
+                              return (
+                                <Pressable
+                                  key={i}
+                                  style={({ pressed }) => [
+                                    styles.chip,
+                                    { opacity: pressed ? 0.75 : 1 }
+                                  ]}
+                                  onPress={() => handleSend(label)}
+                                >
+                                  {CATEGORY_EMOJI[label] && (
+                                    <Text style={{ fontSize: 13 }}>{CATEGORY_EMOJI[label]}</Text>
+                                  )}
+                                  <Text style={styles.chipText}>{label}</Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
                         )}
-                        <Text style={styles.chipText}>{a}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-              </View>
-              <Text style={styles.msgTime}>{formatTime(item.timestamp)}</Text>
+                      </View>
+                    );
+                  })()}
+                </View>
+              ) : null}
+
+              {/* 2. Standalone Timeline Cards (floated outside speech bubbles directly on the cream background) */}
+              {(item.traceSteps || item.agentSteps || item.isLoading || item.bookingConfirm || item.bookingSuccess || item.userBookings || item.isEmpty || item.cancelledBooking || item.providers || item.action?.type === 'view_providers') && (
+                <View style={[styles.cardsWrap, !item.text && { marginTop: 0 }]}>
+                  {/* Trace logs */}
+                  {item.traceSteps && item.traceSteps.length > 0 && (
+                    <AgentTraceLog steps={item.traceSteps} />
+                  )}
+
+                  {/* Animated Agent Progress Panel */}
+                  {item.agentSteps && item.agentSteps.length > 0 && (
+                    <AgentProgressPanel
+                      steps={item.agentSteps}
+                      entities={item.detectedEntities}
+                    />
+                  )}
+
+                  {/* Loading skeleton cards */}
+                  {item.isLoading && (
+                    <View style={{ gap: 8 }}>
+                      <SkeletonProviderCard index={0} />
+                      <SkeletonProviderCard index={1} />
+                    </View>
+                  )}
+
+                  {/* Booking Confirmation Card */}
+                  {item.bookingConfirm && (
+                    <BookingConfirmCard
+                      providerName={item.bookingConfirm.providerName}
+                      serviceType={item.bookingConfirm.serviceType}
+                      location={item.bookingConfirm.location}
+                      time={item.bookingConfirm.time}
+                      rating={item.bookingConfirm.rating}
+                      distance={item.bookingConfirm.distance}
+                      priceMin={item.bookingConfirm.priceMin}
+                      priceMax={item.bookingConfirm.priceMax}
+                      verified={item.bookingConfirm.verified}
+                      onConfirm={() => {
+                        const confirmData = item.bookingConfirm;
+                        if (confirmData?.providerId && confirmData?.slotId) {
+                          handleSend(`__CONFIRM_BOOKING__:${confirmData.providerId}:${confirmData.slotId}:${confirmData.serviceType}:${confirmData.time}:${confirmData.location}`);
+                        } else {
+                          handleSend('Haan confirm karo');
+                        }
+                      }}
+                      onCancel={() => handleSend('Cancel karo')}
+                      onShowOtherOptions={() => handleSend('Aur options dikhao')}
+                      isLoading={isSending}
+                    />
+                  )}
+
+                  {/* Booking Success Card */}
+                  {item.bookingSuccess && (
+                    <BookingSuccessCard
+                      providerName={item.bookingSuccess.providerName}
+                      serviceType={item.bookingSuccess.serviceType}
+                      location={item.bookingSuccess.location}
+                      time={item.bookingSuccess.time}
+                      bookingCode={item.bookingSuccess.bookingCode}
+                      status={item.bookingSuccess.status}
+                      onViewBooking={item.bookingSuccess.bookingId ? () => router.push({
+                        pathname: '/booking-detail',
+                        params: { bookingId: item.bookingSuccess!.bookingId },
+                      }) : undefined}
+                    />
+                  )}
+
+                  {/* User Booking History Cards */}
+                  {item.userBookings && item.userBookings.length > 0 && (
+                    <View style={{ gap: 8 }}>
+                      {item.userBookings.map((b) => {
+                        const fmtTime = (t: string) => {
+                          if (!t) return '';
+                          const [h, m] = t.split(':').map(Number);
+                          const ampm = h >= 12 ? 'PM' : 'AM';
+                          return `${h > 12 ? h - 12 : h || 12}:${String(m).padStart(2, '0')} ${ampm}`;
+                        };
+                        return (
+                          <BookingCard
+                            key={b.id}
+                            providerName={b.providers?.business_name || 'Provider'}
+                            serviceName={b.service_category}
+                            date={b.booking_date}
+                            time={b.start_time ? fmtTime(b.start_time) : ''}
+                            area={b.location_text || b.providers?.area || ''}
+                            bookingCode={b.booking_code}
+                            status={(b.status as 'confirmed' | 'pending' | 'completed' | 'cancelled') || 'pending'}
+                            onViewDetails={() => router.push({
+                              pathname: '/booking-detail',
+                              params: { bookingId: b.id },
+                            })}
+                            onTrace={() => router.push({
+                              pathname: '/agent-trace',
+                              params: { bookingId: b.id },
+                            })}
+                          />
+                        );
+                      })}
+                      {item.userBookings.some(b => b.status === 'confirmed') && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, paddingTop: 4 }}>
+                          <Feather name="info" size={12} color={colors.textTertiary} />
+                          <Text style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}>
+                            Cancel karne ke liye booking code likh kar "cancel karo" bolein
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
+
+                  {/* Empty state */}
+                  {item.isEmpty && (
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIcon}>
+                        <Feather name="map-pin" size={22} color={colors.accent} />
+                      </View>
+                      <Text style={styles.emptyTitle}>No Providers Available</Text>
+                      <Text style={styles.emptyText}>
+                        We couldn't find providers in this area right now. Try a nearby area or different service.
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* Cancelled Booking Result */}
+                  {item.cancelledBooking && (
+                    <View style={{
+                      padding: 16, borderRadius: 16,
+                      backgroundColor: '#FFF3F0', borderWidth: 1, borderColor: '#FFCDD2',
+                    }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                        <View style={{
+                          width: 36, height: 36, borderRadius: 18,
+                          backgroundColor: '#FFEBEE', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          <Feather name="x-circle" size={20} color="#C62828" />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 14, fontWeight: '700', color: '#C62828' }}>Booking Cancelled</Text>
+                          <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 1 }}>
+                            {item.cancelledBooking.service_category} — {item.cancelledBooking.provider_name}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Feather name="hash" size={12} color={colors.textTertiary} />
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textTertiary }}>
+                          {item.cancelledBooking.booking_code}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Provider cards */}
+                  {item.providers && item.providers.length > 0 && (
+                    <View style={{ gap: 2 }}>
+                      {item.providers.map((p, i) => (
+                        <ChatProviderCard
+                          key={p.id}
+                          rank={i + 1}
+                          businessName={p.business_name}
+                          rating={p.rating}
+                          trustScore={p.trust_score}
+                          distance={p.distance_text}
+                          area={p.area}
+                          completedJobs={p.completed_jobs}
+                          responseTime={p.response_time_minutes}
+                          priceMin={p.price_min}
+                          priceMax={p.price_max}
+                          verified={p.verified}
+                          available={p.available_slots?.length > 0}
+                          recommended={i === 0}
+                          onViewProfile={() => router.push({
+                            pathname: '/provider-detail',
+                            params: { provider: JSON.stringify(p) },
+                          })}
+                          onBook={() => handleSend(`${p.business_name} ko book karo`)}
+                        />
+                      ))}
+                    </View>
+                  )}
+
+                  {/* View all providers */}
+                  {item.action?.type === 'view_providers' && (
+                    <Pressable
+                      style={styles.actionBtn}
+                      onPress={() => router.push({
+                        pathname: '/provider-matching',
+                        params: {
+                          providers: item.action!.providers,
+                          sessionId: item.action!.sessionId,
+                          intent: item.action!.intent,
+                        },
+                      })}
+                    >
+                      <Text style={styles.actionBtnText}>View All Matched Providers</Text>
+                      <Feather name="arrow-right" size={14} color={colors.primary} />
+                    </Pressable>
+                  )}
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -1125,7 +957,7 @@ export default function AIChatScreen() {
       return dynamicCategories.map(name => ({
         label: name,
         icon: (CATEGORY_ICON_MAP[name] || 'grid') as FeatherIcon,
-        query: name,
+        query: `Mujhe ${name} chahiye`,
       }));
     }
     return DEFAULT_QUICK_CHIPS;
@@ -1139,7 +971,25 @@ export default function AIChatScreen() {
       <SafeAreaView style={styles.headerSafe} edges={['top']}>
         <LockedHeader
           title="Service Assistant"
-          subtitle="Find & book trusted providers"
+          subtitle="AI-powered • Find & book trusted providers"
+          rightElement={
+            <Pressable
+              onPress={handleNewChat}
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 19,
+                backgroundColor: '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderWidth: 1.2,
+                borderColor: colors.border,
+              }}
+              hitSlop={8}
+            >
+              <Feather name="edit" size={16} color={colors.textPrimary} />
+            </Pressable>
+          }
         />
       </SafeAreaView>
 
@@ -1182,17 +1032,6 @@ export default function AIChatScreen() {
           keyboardShouldPersistTaps="handled"
           ListFooterComponent={
             <>
-              {(voiceStatus === 'recording' || voiceStatus === 'processing') && (
-                <View style={[styles.voiceCard, shadows.sm]}>
-                  <WaveformBars isActive={voiceStatus === 'recording'} />
-                  <Text style={styles.voiceLabel}>
-                    {voiceStatus === 'processing' ? '✨ Transcribing...' : '🎙 Listening...'}
-                  </Text>
-                  {voiceStatus === 'recording' && (
-                    <Text style={styles.voiceTimer}>{fmt(recordingSecs)}</Text>
-                  )}
-                </View>
-              )}
               {isSending && (
                 <View style={styles.thinkingRow}>
                   <View style={styles.gAvatar}>
@@ -1241,17 +1080,46 @@ export default function AIChatScreen() {
             marginBottom: keyboardVisible ? keyboardHeight + 20 : 0,
           },
         ]}>
+          {/* Recording indicator bar */}
+          {(isRecording || isTranscribing) && (
+            <View style={{
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              paddingVertical: 8, paddingHorizontal: 16, gap: 8,
+              backgroundColor: isRecording ? '#FFF0F0' : '#F0F7FF',
+              borderRadius: 12, marginHorizontal: 16, marginBottom: 8,
+            }}>
+              {isRecording ? (
+                <>
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#FF3B30' }} />
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#FF3B30', flex: 1 }}>
+                    Recording... {recordingDuration}s
+                  </Text>
+                  <Pressable onPress={cancelRecording} style={{ padding: 4 }}>
+                    <Feather name="x" size={16} color="#FF3B30" />
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>
+                    Transcribing your voice...
+                  </Text>
+                </>
+              )}
+            </View>
+          )}
+
           <View style={styles.inputRow}>
             <View style={[styles.inputWrapper, inputFocused && styles.inputWrapperFocused]}>
               <TextInput
                 style={styles.input}
-                placeholder={voiceStatus === 'recording' ? '🎙 Listening...' : 'Ask to find or book a service…'}
-                placeholderTextColor={colors.textTertiary}
+                placeholder={isRecording ? 'Listening...' : 'Ask to find or book a service…'}
+                placeholderTextColor={isRecording ? '#FF3B30' : colors.textTertiary}
                 value={input}
                 onChangeText={setInput}
                 multiline
                 maxLength={500}
-                editable={!isSending && voiceStatus !== 'recording'}
+                editable={!isSending && !isRecording && !isTranscribing}
                 onFocus={() => setInputFocused(true)}
                 onBlur={() => setInputFocused(false)}
                 onSubmitEditing={() => handleSend()}
@@ -1270,19 +1138,44 @@ export default function AIChatScreen() {
               </Pressable>
             </View>
 
+            {/* Mic button — push-to-talk voice input */}
             <Pressable
-              style={[styles.micBtn, isRecording && styles.micBtnRecording]}
-              onPress={isRecording ? stopRecording : startRecording}
-              disabled={isSending || voiceStatus === 'processing'}
+              style={[
+                styles.micBtn,
+                isRecording && { backgroundColor: '#FF3B30' },
+                isTranscribing && { backgroundColor: colors.textTertiary, opacity: 0.7 },
+              ]}
+              onPress={async () => {
+                if (isTranscribing) return;
+                if (isRecording) {
+                  // Stop recording and transcribe
+                  const transcription = await stopAndTranscribe();
+                  if (transcription) {
+                    handleSend(transcription);
+                  }
+                } else {
+                  // Start recording
+                  await startRecording();
+                }
+              }}
+              disabled={isSending || isTranscribing}
+              accessibilityLabel={isRecording ? 'Stop recording' : 'Start voice input'}
             >
-              {voiceStatus === 'processing'
-                ? <ActivityIndicator size="small" color="#FFF" />
-                : <Feather
-                    name={isRecording ? 'square' : 'mic'}
-                    size={19}
-                    color="#FFFFFF"
-                  />
-              }
+              <Feather
+                name={isRecording ? 'mic-off' : 'mic'}
+                size={18}
+                color="#FFFFFF"
+              />
+            </Pressable>
+
+            {/* Live call button */}
+            <Pressable
+              style={[styles.micBtn, { backgroundColor: '#34C759', marginLeft: 6 }]}
+              onPress={openVoiceCall}
+              disabled={isSending || isRecording}
+              accessibilityLabel="Start live voice call with Ustad G"
+            >
+              <Feather name="phone" size={18} color="#FFFFFF" />
             </Pressable>
           </View>
         </View>
@@ -1296,48 +1189,21 @@ export default function AIChatScreen() {
         onSave={({ area, city, latitude, longitude }) => {
           setShowMapPicker(false);
 
-          // Format location without duplicating city (e.g. NOT "Sargodha, Sargodha")
           const locationName = formatLocation(area, city);
 
-          // ── MERGE into existing draft — do NOT clear service/time ──
-          const prevDraft = { ...convCtx.current };
-          convCtx.current.location = locationName;
-          convCtx.current.area = area || null;
-          convCtx.current.city = city || null;
-          convCtx.current.latitude = latitude ?? null;
-          convCtx.current.longitude = longitude ?? null;
-
-          if (__DEV__) {
-            const postMergeSlots = getMissingSlots(convCtx.current);
-            console.log('[LocationMerge] Merged location into draft:', {
-              previousDraft: prevDraft,
-              newLocation: { area, city, latitude, longitude, locationName },
-              mergedDraft: { ...convCtx.current },
-              preservedFields: {
-                category: convCtx.current.category,
-                time: convCtx.current.time,
-                originalUserPrompt: convCtx.current.originalUserPrompt,
-                language: convCtx.current.language,
-              },
-              missingSlots: postMergeSlots,
-              nextAction: postMergeSlots.length === 0 ? 'search_providers' : `ask_${postMergeSlots[0]}`,
-            });
+          // Save location for provider searches
+          if (latitude && longitude) {
+            setUserLocation({ lat: latitude, lng: longitude });
           }
 
-          // Show location selection as a user message (this IS a real user action)
+          // Show as user message
           setMessages((p) => [...p, {
             id: Date.now().toString(), role: 'user' as const,
             text: `📍 ${locationName}`, timestamp: new Date(),
           }]);
 
-          // ── Use central slot checker (single source of truth) ──
-          // Show location confirmation as assistant message
-          addAiMsg({
-            text: `📍 Location confirmed: **${locationName}**`,
-          });
-
-          // Ask for any remaining missing slots, or search if all filled
-          askForMissingSlots(convCtx.current);
+          // Send location as a message to the LLM — it will know what to do
+          handleSend(`My location is ${locationName}`);
         }}
       />
     </View>

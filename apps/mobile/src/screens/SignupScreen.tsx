@@ -253,13 +253,19 @@ export default function SignupScreen({ onNavigateToLogin, onSignupSuccess }: Sig
         </View>
 
         {/* ── Role Selection ── */}
+        <View style={styles.roleSectionHeader}>
+          <Text style={styles.roleSectionLabel}>How will you use Ustad G?</Text>
+          <View style={styles.requiredBadge}>
+            <Text style={styles.requiredBadgeText}>Required</Text>
+          </View>
+        </View>
         <View style={styles.roleContainer}>
           {ROLES.map((role) => {
             const isSelected = selectedRole === role.id;
             return (
               <Pressable
                 key={role.id}
-                style={[styles.roleCard, isSelected && styles.roleCardSelected]}
+                style={[styles.roleCard, isSelected && styles.roleCardSelected, !selectedRole && styles.roleCardUnselected]}
                 onPress={() => { setSelectedRole(role.id); setLocalError(null); clearError(); }}
                 disabled={isLoading}
               >
@@ -498,6 +504,28 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   roleContainer: { marginBottom: spacing.xl, gap: spacing.md },
+  roleSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.ms,
+  },
+  roleSectionLabel: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  requiredBadge: {
+    backgroundColor: '#FFF1F0',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  requiredBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#D4380D',
+  },
   roleCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -509,6 +537,7 @@ const styles = StyleSheet.create({
     ...shadows.sm,
   },
   roleCardSelected: { borderColor: colors.accent, backgroundColor: selectionHighlightBg },
+  roleCardUnselected: { borderColor: '#E9ECEF', borderStyle: 'dashed' },
   roleIconBox: {
     width: 48,
     height: 48,

@@ -18,6 +18,41 @@ const ISLAMABAD_AREAS: Record<string, { lat: number; lng: number }> = {
   'Satellite Town':  { lat: 33.6200, lng: 73.0700 },
 };
 
+// Major Pakistani cities — used as fallback when area is the city itself
+const PAKISTAN_CITIES: Record<string, { lat: number; lng: number }> = {
+  'Islamabad':    { lat: 33.6844, lng: 73.0479 },
+  'Rawalpindi':   { lat: 33.5651, lng: 73.0169 },
+  'Lahore':       { lat: 31.5204, lng: 74.3587 },
+  'Karachi':      { lat: 24.8607, lng: 67.0011 },
+  'Peshawar':     { lat: 34.0151, lng: 71.5249 },
+  'Quetta':       { lat: 30.1798, lng: 66.9750 },
+  'Multan':       { lat: 30.1575, lng: 71.5249 },
+  'Faisalabad':   { lat: 31.4504, lng: 73.1350 },
+  'Sargodha':     { lat: 32.0836, lng: 72.6711 },
+  'Sialkot':      { lat: 32.4945, lng: 74.5229 },
+  'Gujranwala':   { lat: 32.1877, lng: 74.1945 },
+  'Hyderabad':    { lat: 25.3960, lng: 68.3578 },
+  'Abbottabad':   { lat: 34.1463, lng: 73.2117 },
+  'Sukkur':       { lat: 27.7052, lng: 68.8574 },
+  'Larkana':      { lat: 27.5570, lng: 68.2150 },
+  'Sheikhupura':  { lat: 31.7167, lng: 73.9850 },
+  'Bahawalpur':   { lat: 29.3956, lng: 71.6722 },
+  'Sahiwal':      { lat: 30.6682, lng: 73.1064 },
+  'Okara':        { lat: 30.8138, lng: 73.4534 },
+  // Lahore areas
+  'Gulberg':      { lat: 31.5097, lng: 74.3476 },
+  'DHA Lahore':   { lat: 31.4697, lng: 74.4097 },
+  'Johar Town':   { lat: 31.4697, lng: 74.2728 },
+  'Model Town':   { lat: 31.4768, lng: 74.3351 },
+  'Bahria Town Lahore': { lat: 31.3616, lng: 74.1924 },
+  // Karachi areas
+  'Clifton':      { lat: 24.8138, lng: 67.0300 },
+  'DHA Karachi':  { lat: 24.7955, lng: 67.0698 },
+  'Nazimabad':    { lat: 24.9100, lng: 67.0250 },
+  'PECHS':        { lat: 24.8740, lng: 67.0610 },
+};
+
+
 export { ISLAMABAD_AREAS };
 
 export interface GeocodeResult {
@@ -51,14 +86,33 @@ export async function geocode(area: string, city = 'Islamabad'): Promise<Geocode
 }
 
 function localFallback(area: string, city: string): GeocodeResult {
-  const normalized = area.toUpperCase().replace(/\s+/g, '');
-  const match = Object.entries(ISLAMABAD_AREAS).find(
-    ([k]) => k.toUpperCase().replace(/\s+/g, '') === normalized,
+  const normalized = (s: string) => s.toUpperCase().replace(/\s+/g, '');
+
+  // 1. Check Islamabad area lookup
+  const islamabadMatch = Object.entries(ISLAMABAD_AREAS).find(
+    ([k]) => normalized(k) === normalized(area),
   );
-  if (match) {
-    return { latitude: match[1].lat, longitude: match[1].lng, formattedAddress: `${match[0]}, ${city}`, source: 'local_lookup' };
+  if (islamabadMatch) {
+    return { latitude: islamabadMatch[1].lat, longitude: islamabadMatch[1].lng, formattedAddress: `${islamabadMatch[0]}, ${city}`, source: 'local_lookup' };
   }
-  // No hardcoded default — return 0,0 so the caller can detect failure and ask user for location
+
+  // 2. Check Pakistan-wide city/area lookup
+  const cityMatch = Object.entries(PAKISTAN_CITIES).find(
+    ([k]) => normalized(k) === normalized(area),
+  );
+  if (cityMatch) {
+    return { latitude: cityMatch[1].lat, longitude: cityMatch[1].lng, formattedAddress: `${cityMatch[0]}, Pakistan`, source: 'local_lookup' };
+  }
+
+  // 3. Try matching just the city hint
+  const cityHintMatch = Object.entries(PAKISTAN_CITIES).find(
+    ([k]) => normalized(k) === normalized(city),
+  );
+  if (cityHintMatch) {
+    return { latitude: cityHintMatch[1].lat, longitude: cityHintMatch[1].lng, formattedAddress: `${area}, ${city}, Pakistan`, source: 'local_lookup' };
+  }
+
+  // 4. No match — return 0,0 so caller can detect failure
   console.warn(`[Geocode] No coordinates found for "${area}, ${city}" — returning empty. Caller should ask user for location.`);
   return { latitude: 0, longitude: 0, formattedAddress: `${area}, ${city}`, source: 'local_lookup' };
 }
