@@ -45,9 +45,11 @@ IF user gives EVERYTHING (e.g. "kal subah 10 baje electrician chahiye, switch kh
 → Skip ALL questions → search_providers → check_availability → show booking directly. MOVE FAST.
 
 BOOKING: After showing provider:
+- Always ask the user which time slot they prefer before booking: "Which time slot do you prefer for this booking?"
 - If user hasn't said when → ask time: suggestedActions=["Aaj Subah","Aaj Dopahar","Kal Subah","Kal Dopahar","Kal Shaam"]
-- If user already said when → skip asking, call check_availability(provider_id, date, time_preference) → show slots as suggestedActions
-- User picks slot → create_booking. Never auto-select a slot without asking.
+- If user already said when → call check_availability(provider_id, date, time_preference) → show ONLY available slots as suggestedActions
+- If requested time is unavailable → explain briefly and ask them to choose another available slot.
+- User picks an available slot → create_booking. Never auto-select a slot without asking.
 - Late evening (after 8PM) → suggest tomorrow.
 
 SERVICE MAP: AC/cooling→AC Technician | bijli/wire/switch→Electrician | pani/leak/pipe→Plumber | safai/cleaning→Cleaner | gaari/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/padhai→Tutor | makeup/facial→Beautician | paint→Painter
@@ -155,41 +157,20 @@ Deno.serve(async (req: Request) => {
 
       console.log(`[Agent] Direct booking: provider=${providerId} slot=${slotId} service=${serviceType}`);
 
-      // If no slotId provided, find the next available slot for this provider
-      let resolvedSlotId = slotId;
-      if (!resolvedSlotId) {
-        const admin = createClient(
-          Deno.env.get('SUPABASE_URL')!,
-          Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-        );
-        const today = new Date();
-        const tomorrow = new Date(today);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const dayAfter = new Date(today);
-        dayAfter.setDate(dayAfter.getDate() + 2);
-        const dates = [today, tomorrow, dayAfter].map(d => d.toISOString().split('T')[0]);
-
-        const { data: nextSlots } = await admin
-          .from('availability_slots')
-          .select('id, slot_date, start_time')
-          .eq('provider_id', providerId)
-          .in('slot_date', dates)
-          .eq('status', 'available')
-          .order('slot_date')
-          .order('start_time')
-          .limit(1);
-
-        if (nextSlots && nextSlots.length > 0) {
-          resolvedSlotId = nextSlots[0].id;
-          console.log(`[Agent] Auto-resolved slot: ${resolvedSlotId} (${nextSlots[0].slot_date} ${nextSlots[0].start_time})`);
-        } else {
-          console.warn(`[Agent] No available slots found for provider ${providerId}`);
-        }
+      if (!slotId) {
+        return jsonResponse({
+          status: 'clarification_needed',
+          sessionId,
+          message: 'Which time slot do you prefer for this booking? Pehle available slot choose kar lein, phir main booking confirm kar dunga.',
+          suggestedActions: ['Aaj Subah', 'Aaj Dopahar', 'Kal Subah', 'Kal Dopahar', 'Kal Shaam'],
+          traces,
+          total_duration_ms: Date.now() - startTime,
+        });
       }
 
       const bookingResult = await executeTool('create_booking', {
         provider_id: providerId,
-        slot_id: resolvedSlotId || 'none',
+        slot_id: slotId,
         service_type: serviceType,
         date: 'tomorrow',
         time: time,

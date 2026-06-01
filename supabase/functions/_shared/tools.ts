@@ -417,6 +417,8 @@ export async function toolCreateBooking(params: {
     service_category: string;
     date: string;
     time: string;
+    slot_id?: string;
+    booking_source?: string;
     status: string;
   };
   error?: string;
@@ -437,13 +439,32 @@ export async function toolCreateBooking(params: {
   // Bug fix: also verify slot belongs to the correct provider
   const { data: slot, error: sErr } = await admin
     .from('availability_slots')
-    .select('id, status, start_time, end_time, provider_id')
+    .select('id, status, slot_date, start_time, end_time, provider_id')
     .eq('id', params.slot_id)
     .single();
 
   if (sErr || !slot) return { success: false, error: 'Time slot not found.' };
   if ((slot.provider_id as string) !== params.provider_id) return { success: false, error: 'This slot does not belong to the selected provider.' };
   if ((slot.status as string) !== 'available') return { success: false, error: 'This slot is already booked. Please choose another time.' };
+
+  const { data: claimedSlot, error: claimErr } = await admin
+    .from('availability_slots')
+    .update({
+      status: 'booked',
+      booking_source: 'app',
+      booked_by_user_id: userId,
+      manual_customer_name: null,
+      manual_customer_phone: null,
+      notes: null,
+    })
+    .eq('id', params.slot_id)
+    .eq('status', 'available')
+    .select('id, slot_date, start_time, end_time')
+    .single();
+
+  if (claimErr || !claimedSlot) {
+    return { success: false, error: 'This slot is already booked. Please choose another time.' };
+  }
 
   // Generate booking code
   const year = new Date().getFullYear();
@@ -452,8 +473,8 @@ export async function toolCreateBooking(params: {
   const bookingId = crypto.randomUUID();
 
   // Resolve date and normalize time to HH:MM:SS format
-  const resolvedDate = resolveDate(params.date);
-  const resolvedTime = normalizeTime(params.time) || (slot.start_time as string);
+  const resolvedDate = (claimedSlot.slot_date as string) || resolveDate(params.date);
+  const resolvedTime = (claimedSlot.start_time as string) || normalizeTime(params.time) || (slot.start_time as string);
 
   // Create booking
   const { error: iErr } = await admin.from('bookings').insert({
@@ -461,23 +482,27 @@ export async function toolCreateBooking(params: {
     booking_code: bookingCode,
     customer_id: userId,
     provider_id: params.provider_id,
+    slot_id: params.slot_id,
     service_category: params.service_type,
     user_request: params.user_request || null,
     location_text: params.location_text || null,
     booking_date: resolvedDate,
     start_time: resolvedTime,
-    end_time: slot.end_time as string,
+    end_time: claimedSlot.end_time as string,
     status: 'confirmed',
+    booking_source: 'app',
     confirmation_message: `Booking confirmed with ${provider.business_name}. Code: ${bookingCode}`,
   });
 
   if (iErr) {
+    await admin.from('availability_slots').update({
+      status: 'available',
+      booking_source: null,
+      booked_by_user_id: null,
+    }).eq('id', params.slot_id);
     console.error(`[Tools] Booking insert error: ${iErr.message}`);
     return { success: false, error: 'Failed to create booking. Please try again.' };
   }
-
-  // Update slot to booked
-  await admin.from('availability_slots').update({ status: 'booked' }).eq('id', params.slot_id);
 
   // Log trace
   await admin.from('agent_traces').insert({
@@ -502,6 +527,8 @@ export async function toolCreateBooking(params: {
       service_category: params.service_type,
       date: resolvedDate,
       time: resolvedTime,
+      slot_id: params.slot_id,
+      booking_source: 'app',
       status: 'confirmed',
     },
   };
@@ -578,7 +605,7 @@ export async function toolCancelBooking(params: {
 
   // Find booking by ID or code
   let bookingQuery = admin.from('bookings')
-    .select('id, booking_code, customer_id, provider_id, status, service_category')
+    .select('id, booking_code, customer_id, provider_id, slot_id, booking_source, status, service_category')
   
   if (params.booking_id) {
     bookingQuery = bookingQuery.eq('id', params.booking_id);
@@ -603,12 +630,15 @@ export async function toolCancelBooking(params: {
     .update({ status: 'cancelled' }).eq('id', booking.id as string);
   if (uErr) return { success: false, error: 'Failed to cancel booking. Please try again.' };
 
-  // Release the slot back to available
-  const { data: slots } = await admin.from('availability_slots')
-    .select('id').eq('provider_id', booking.provider_id as string)
-    .eq('status', 'booked').limit(1);
-  if (slots?.length) {
-    await admin.from('availability_slots').update({ status: 'available' }).eq('id', (slots[0] as Record<string, unknown>).id as string);
+  // Release only the exact app-booked slot connected to this booking.
+  const slotId = booking.slot_id as string | undefined;
+  const bookingSource = booking.booking_source as string | undefined;
+  if (slotId && bookingSource !== 'manual' && bookingSource !== 'offline') {
+    await admin.from('availability_slots').update({
+      status: 'available',
+      booking_source: null,
+      booked_by_user_id: null,
+    }).eq('id', slotId).eq('booking_source', 'app');
   }
 
   // Log trace

@@ -7,7 +7,7 @@
  */
 
 import { supabase } from '../lib/supabase';
-import type { Booking } from '../../../../packages/shared/types';
+import type { AvailabilitySlot, Booking } from '../../../../packages/shared/types';
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -34,6 +34,11 @@ export interface CreateBookingResult {
     end_time: string;
     status: string;
   } | null;
+  error: string | null;
+}
+
+export interface SlotMutationResult {
+  data: AvailabilitySlot | null;
   error: string | null;
 }
 
@@ -181,6 +186,79 @@ export async function createBooking(params: {
   } catch (e) {
     console.warn('[BookingService] createBooking exception:', e);
     return { data: null, error: 'Booking service unavailable. Please try again.' };
+  }
+}
+
+/**
+ * Block or mark a provider slot as an offline/manual booking.
+ * Conflict checks run in the Edge Function so app users cannot double-book it.
+ */
+export async function createManualBooking(params: {
+  providerId: string;
+  slotId?: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+  source?: 'manual' | 'offline';
+}): Promise<SlotMutationResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke('booking-actions', {
+      body: {
+        action: 'manual_book_slot',
+        ...params,
+      },
+    });
+
+    if (error) {
+      console.warn('[BookingService] createManualBooking edge error:', error.message);
+      return { data: null, error: 'Failed to block this slot.' };
+    }
+
+    if (data?.error) {
+      return { data: null, error: data.error };
+    }
+
+    return { data: (data?.slot || null) as AvailabilitySlot | null, error: null };
+  } catch (e) {
+    console.warn('[BookingService] createManualBooking exception:', e);
+    return { data: null, error: 'Manual booking service unavailable.' };
+  }
+}
+
+/**
+ * Edit an available provider slot. Booked/manual slots are locked server-side.
+ */
+export async function updateProviderSlot(params: {
+  providerId: string;
+  slotId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+}): Promise<SlotMutationResult> {
+  try {
+    const { data, error } = await supabase.functions.invoke('booking-actions', {
+      body: {
+        action: 'update_slot',
+        ...params,
+      },
+    });
+
+    if (error) {
+      console.warn('[BookingService] updateProviderSlot edge error:', error.message);
+      return { data: null, error: 'Failed to update slot.' };
+    }
+
+    if (data?.error) {
+      return { data: null, error: data.error };
+    }
+
+    return { data: (data?.slot || null) as AvailabilitySlot | null, error: null };
+  } catch (e) {
+    console.warn('[BookingService] updateProviderSlot exception:', e);
+    return { data: null, error: 'Slot update service unavailable.' };
   }
 }
 

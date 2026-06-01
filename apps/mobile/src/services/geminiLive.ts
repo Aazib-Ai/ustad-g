@@ -65,18 +65,19 @@ CRITICAL RULES:
 3. If user mentions a service type AND location → call search_providers IMMEDIATELY. Don't ask unnecessary questions.
 4. If service type is clear but NO location → ask: "Kis area mein chahiye?"
 5. If location is clear but NO service → ask: "Kya service chahiye?"
-6. After search_providers returns → briefly say: "[Provider name], [rating] star rating, [distance] door. Confirm karein?"
-7. When user says "haan", "yes", "book karo", "confirm", "ji", "ok", "theek hai" → call create_booking immediately with the provider details from search.
-8. After booking success → say: "Booking confirm! Code [booking_code]. Allah Hafiz!" — conversation is complete.
-9. NEVER read UUIDs, coordinates, slot IDs, or any technical data aloud.
-10. NEVER generate or invent booking codes — they come ONLY from create_booking tool result.
+6. After search_providers returns → briefly say the best provider and ask for a preferred slot: "Kaunsa time slot prefer karein?" Offer only available slots from the tool result.
+7. If the user requests an unavailable time → say it is not available and ask them to choose one of the available slots.
+8. When user chooses a specific available slot and then says "haan", "yes", "book karo", "confirm", "ji", "ok", "theek hai" → call create_booking with that slot_id.
+9. After booking success → say: "Booking confirm! Code [booking_code]. Allah Hafiz!" — conversation is complete.
+10. NEVER read UUIDs, coordinates, slot IDs, or any technical data aloud.
+11. NEVER generate or invent booking codes — they come ONLY from create_booking tool result.
 
 SERVICE TYPE MAPPING (user may say these in Urdu/English):
 AC/cooling/thanda → AC Technician | bijli/wire/switch → Electrician | pani/leak/nalkay/flush → Plumber | safai/cleaning → Cleaner | gaari/motor/car/bike → Mechanic | lakri/furniture/darwaza → Carpenter | tuition/teacher/padhai → Tutor | makeup/facial/mehndi → Beautician | paint/colour/wall → Painter
 
 TIME MAPPING: abhi/foran → now | aaj → today | kal → tomorrow | parso → day after tomorrow | subah → morning | dopahar → afternoon | shaam → evening
 
-GOAL: Complete the booking in MINIMUM turns. Ideal flow: greet (1) → user says need (2) → search + present (3) → user confirms (4) → book + goodbye (5). That's 5 turns MAX.`;
+GOAL: Complete the booking quickly but never skip slot choice. Ideal flow: greet (1) → user says need (2) → search + present available slots (3) → user chooses slot/confirm (4) → book + goodbye (5).`;
 
 // ─── Tool Declarations for Gemini ────────────────────────────────────────────
 
@@ -601,7 +602,7 @@ export class GeminiLiveSession {
     // Validate slot
     const { data: slot, error: sErr } = await adminClient
       .from('availability_slots')
-      .select('id, status, start_time, end_time, provider_id')
+      .select('id, status, slot_date, start_time, end_time, provider_id')
       .eq('id', slotId)
       .single();
 
@@ -609,14 +610,33 @@ export class GeminiLiveSession {
     if ((slot.provider_id as string) !== providerId) return { success: false, error: 'Slot does not belong to provider.' };
     if ((slot.status as string) !== 'available') return { success: false, error: 'Slot already booked.' };
 
+    const { data: claimedSlot, error: claimErr } = await adminClient
+      .from('availability_slots')
+      .update({
+        status: 'booked',
+        booking_source: 'app',
+        booked_by_user_id: this.userId,
+        manual_customer_name: null,
+        manual_customer_phone: null,
+        notes: null,
+      })
+      .eq('id', slotId)
+      .eq('status', 'available')
+      .select('id, slot_date, start_time, end_time')
+      .single();
+
+    if (claimErr || !claimedSlot) {
+      return { success: false, error: 'Slot already booked.' };
+    }
+
     // Generate booking code
     const year = new Date().getFullYear();
     const random = Math.floor(Math.random() * 999999).toString().padStart(6, '0');
     const bookingCode = `UG-${year}-${random}`;
     const bookingId = _generateUUID();
 
-    const resolvedDate = _resolveDate(dateStr);
-    const resolvedTime = _normalizeTime(timeStr) || (slot.start_time as string);
+    const resolvedDate = (claimedSlot.slot_date as string) || _resolveDate(dateStr);
+    const resolvedTime = (claimedSlot.start_time as string) || _normalizeTime(timeStr) || (slot.start_time as string);
 
     // Create booking
     const { error: iErr } = await adminClient.from('bookings').insert({
@@ -624,21 +644,24 @@ export class GeminiLiveSession {
       booking_code: bookingCode,
       customer_id: this.userId,
       provider_id: providerId,
+      slot_id: slotId,
       service_category: serviceType,
       booking_date: resolvedDate,
       start_time: resolvedTime,
-      end_time: slot.end_time as string,
+      end_time: claimedSlot.end_time as string,
       status: 'confirmed',
+      booking_source: 'app',
       confirmation_message: `Booking confirmed with ${provider.business_name}. Code: ${bookingCode}`,
     });
 
     if (iErr) {
-
+      await adminClient.from('availability_slots').update({
+        status: 'available',
+        booking_source: null,
+        booked_by_user_id: null,
+      }).eq('id', slotId);
       return { success: false, error: 'Failed to create booking.' };
     }
-
-    // Update slot to booked
-    await adminClient.from('availability_slots').update({ status: 'booked' }).eq('id', slotId);
 
     return {
       success: true,
@@ -649,6 +672,8 @@ export class GeminiLiveSession {
         service_category: serviceType,
         date: resolvedDate,
         time: resolvedTime,
+        slot_id: slotId,
+        booking_source: 'app',
         status: 'confirmed',
       },
     };
@@ -720,6 +745,7 @@ export class GeminiLiveSession {
           const providers = result.providers as Record<string, unknown>[];
           const best = providers[0];
           if (best) {
+            const availableSlots = ((best.available_slots as Record<string, unknown>[]) || []).slice(0, 4);
             return {
               success: true,
               count: providers.length,
@@ -729,11 +755,14 @@ export class GeminiLiveSession {
                 distance: best.distance_text,
                 trust: best.trust_score,
                 price_range: `${best.price_min}-${best.price_max}`,
-                available: (best.available_slots as unknown[])?.length > 0,
+                available: availableSlots.length > 0,
                 provider_id: best.id,
-                slot_id: (best.available_slots as Record<string, unknown>[])?.[0]?.id || '',
-                slot_date: (best.available_slots as Record<string, unknown>[])?.[0]?.slot_date || '',
-                slot_time: (best.available_slots as Record<string, unknown>[])?.[0]?.start_time || '',
+                available_slots: availableSlots.map((slot) => ({
+                  slot_id: slot.id,
+                  date: slot.slot_date,
+                  start_time: slot.start_time,
+                  end_time: slot.end_time,
+                })),
               },
             };
           }
