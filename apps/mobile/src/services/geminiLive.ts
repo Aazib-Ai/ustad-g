@@ -3,27 +3,19 @@
  *
  * Gemini Live API — Real-time bidirectional voice session manager.
  *
- * Architecture (CLIENT-SIDE — zero Edge Function latency):
+ * Architecture:
  *   1. Read API key from EXPO_PUBLIC_GEMINI_API_KEY (test mode)
  *   2. Open WebSocket to Gemini Live API directly
  *   3. Stream mic audio in → receive audio + text + function calls out
- *   4. When Gemini calls a function → execute LOCALLY via Supabase client
+ *   4. When Gemini calls a function → execute securely via Edge Function
  *   5. Return tool result to Gemini via WebSocket
  *   6. Emit structured events (providers, bookingConfirm, booking) to UI layer
  *
  * ⚠️  TEST MODE: API key is in client code. Move to Edge Function for production.
  */
 
-import { createClient } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import type { RankedProviderResult, BookingConfirmData, BookingSuccessData } from './agent';
-
-// ─── Client-side Supabase admin (for local tool execution) ────────────────────
-// Uses service role key to bypass RLS during testing.
-
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
-const SUPABASE_SERVICE_KEY = process.env.EXPO_PUBLIC_SUPABASE_SERVICE_ROLE_KEY || '';
-const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
 // ─── Gemini Config (hardcoded for zero-latency) ──────────────────────────────
 
@@ -65,18 +57,19 @@ CRITICAL RULES:
 3. If user mentions a service type AND location → call search_providers IMMEDIATELY. Don't ask unnecessary questions.
 4. If service type is clear but NO location → ask: "Kis area mein chahiye?"
 5. If location is clear but NO service → ask: "Kya service chahiye?"
-6. After search_providers returns → briefly say: "[Provider name], [rating] star rating, [distance] door. Confirm karein?"
-7. When user says "haan", "yes", "book karo", "confirm", "ji", "ok", "theek hai" → call create_booking immediately with the provider details from search.
-8. After booking success → say: "Booking confirm! Code [booking_code]. Allah Hafiz!" — conversation is complete.
-9. NEVER read UUIDs, coordinates, slot IDs, or any technical data aloud.
-10. NEVER generate or invent booking codes — they come ONLY from create_booking tool result.
+6. After search_providers returns → briefly say the best provider and ask for a preferred slot: "Kaunsa time slot prefer karein?" Offer only available slots from the tool result.
+7. If the user requests an unavailable time → say it is not available and ask them to choose one of the available slots.
+8. When user chooses a specific available slot and then says "haan", "yes", "book karo", "confirm", "ji", "ok", "theek hai" → call create_booking with that slot_id.
+9. After booking success → say: "Booking confirm! Code [booking_code]. Allah Hafiz!" — conversation is complete.
+10. NEVER read UUIDs, coordinates, slot IDs, or any technical data aloud.
+11. NEVER generate or invent booking codes — they come ONLY from create_booking tool result.
 
 SERVICE TYPE MAPPING (user may say these in Urdu/English):
 AC/cooling/thanda → AC Technician | bijli/wire/switch → Electrician | pani/leak/nalkay/flush → Plumber | safai/cleaning → Cleaner | gaari/motor/car/bike → Mechanic | lakri/furniture/darwaza → Carpenter | tuition/teacher/padhai → Tutor | makeup/facial/mehndi → Beautician | paint/colour/wall → Painter
 
 TIME MAPPING: abhi/foran → now | aaj → today | kal → tomorrow | parso → day after tomorrow | subah → morning | dopahar → afternoon | shaam → evening
 
-GOAL: Complete the booking in MINIMUM turns. Ideal flow: greet (1) → user says need (2) → search + present (3) → user confirms (4) → book + goodbye (5). That's 5 turns MAX.`;
+GOAL: Complete the booking quickly but never skip slot choice. Ideal flow: greet (1) → user says need (2) → search + present available slots (3) → user chooses slot/confirm (4) → book + goodbye (5).`;
 
 // ─── Tool Declarations for Gemini ────────────────────────────────────────────
 
@@ -92,7 +85,7 @@ const GEMINI_TOOL_DECLARATIONS = [
           description: 'One of: AC Technician, Electrician, Plumber, Tutor, Beautician, Cleaner, Carpenter, Mechanic, Painter',
         },
         area: { type: 'STRING', description: 'Area/sector e.g. G-13, Bahria Town, DHA' },
-        city: { type: 'STRING', description: 'City name, defaults to Islamabad' },
+        city: { type: 'STRING', description: 'City name, defaults to Lahore' },
       },
       required: ['service_type'],
     },
@@ -363,8 +356,7 @@ export class GeminiLiveSession {
         this.pendingFunctionCalls.set(callId, name);
 
         try {
-          // Execute tool LOCALLY — no Edge Function call!
-          const toolResult = await this._executeToolLocally(name, args);
+          const toolResult = await this._executeToolServerSide(name, args);
 
           // Emit structured UI events based on tool type
           this._handleToolResult(name, toolResult);
@@ -426,29 +418,30 @@ export class GeminiLiveSession {
     }
   }
 
-  // ── LOCAL Tool Execution (no Edge Function — direct Supabase queries) ─────
+  // ── Secure Tool Execution via Edge Function ───────────────────────────────
 
-  private async _executeToolLocally(
+  private async _executeToolServerSide(
     toolName: string,
     toolArgs: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    const startTime = Date.now();
-
-
     try {
-      switch (toolName) {
-        case 'search_providers':
-          return await this._toolSearchProviders(toolArgs);
-        case 'create_booking':
-          return await this._toolCreateBooking(toolArgs);
-        default:
-          return { success: false, error: `Unknown tool: ${toolName}` };
+      const { data, error } = await supabase.functions.invoke('orchestrate-service-request', {
+        body: {
+          source: 'voice',
+          toolName,
+          toolArgs,
+          location: this.userLocation,
+        },
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
       }
+
+      const result = (data as { result?: Record<string, unknown> } | null)?.result;
+      return result || { success: false, error: 'No tool result returned' };
     } catch (e) {
-
       return { success: false, error: (e as Error).message };
-    } finally {
-
     }
   }
 
@@ -460,7 +453,7 @@ export class GeminiLiveSession {
     const area = (params.area as string) || '';
 
     // 1. Query providers from Supabase
-    const { data: providers, error } = await adminClient
+    const { data: providers, error } = await supabase
       .from('providers')
       .select(`id, business_name, category_id, city, area, address,
         latitude, longitude, rating, completed_jobs, verified,
@@ -509,7 +502,7 @@ export class GeminiLiveSession {
 
     const slotResults: Record<string, { id: string; start_time: string; end_time: string; slot_date: string }[]> = {};
     for (const p of providers) {
-      const { data: slots } = await adminClient
+      const { data: slots } = await supabase
         .from('availability_slots')
         .select('id, start_time, end_time, slot_date')
         .eq('provider_id', (p as any).id)
@@ -589,7 +582,7 @@ export class GeminiLiveSession {
     }
 
     // Validate provider
-    const { data: provider, error: pErr } = await adminClient
+    const { data: provider, error: pErr } = await supabase
       .from('providers')
       .select('id, status, business_name')
       .eq('id', providerId)
@@ -599,9 +592,9 @@ export class GeminiLiveSession {
     if ((provider.status as string) === 'offline') return { success: false, error: 'Provider is currently offline.' };
 
     // Validate slot
-    const { data: slot, error: sErr } = await adminClient
+    const { data: slot, error: sErr } = await supabase
       .from('availability_slots')
-      .select('id, status, start_time, end_time, provider_id')
+      .select('id, status, slot_date, start_time, end_time, provider_id')
       .eq('id', slotId)
       .single();
 
@@ -609,36 +602,58 @@ export class GeminiLiveSession {
     if ((slot.provider_id as string) !== providerId) return { success: false, error: 'Slot does not belong to provider.' };
     if ((slot.status as string) !== 'available') return { success: false, error: 'Slot already booked.' };
 
+    const { data: claimedSlot, error: claimErr } = await supabase
+      .from('availability_slots')
+      .update({
+        status: 'booked',
+        booking_source: 'app',
+        booked_by_user_id: this.userId,
+        manual_customer_name: null,
+        manual_customer_phone: null,
+        notes: null,
+      })
+      .eq('id', slotId)
+      .eq('status', 'available')
+      .select('id, slot_date, start_time, end_time')
+      .single();
+
+    if (claimErr || !claimedSlot) {
+      return { success: false, error: 'Slot already booked.' };
+    }
+
     // Generate booking code
     const year = new Date().getFullYear();
     const random = Math.floor(Math.random() * 999999).toString().padStart(6, '0');
     const bookingCode = `UG-${year}-${random}`;
     const bookingId = _generateUUID();
 
-    const resolvedDate = _resolveDate(dateStr);
-    const resolvedTime = _normalizeTime(timeStr) || (slot.start_time as string);
+    const resolvedDate = (claimedSlot.slot_date as string) || _resolveDate(dateStr);
+    const resolvedTime = (claimedSlot.start_time as string) || _normalizeTime(timeStr) || (slot.start_time as string);
 
     // Create booking
-    const { error: iErr } = await adminClient.from('bookings').insert({
+    const { error: iErr } = await supabase.from('bookings').insert({
       id: bookingId,
       booking_code: bookingCode,
       customer_id: this.userId,
       provider_id: providerId,
+      slot_id: slotId,
       service_category: serviceType,
       booking_date: resolvedDate,
       start_time: resolvedTime,
-      end_time: slot.end_time as string,
+      end_time: claimedSlot.end_time as string,
       status: 'confirmed',
+      booking_source: 'app',
       confirmation_message: `Booking confirmed with ${provider.business_name}. Code: ${bookingCode}`,
     });
 
     if (iErr) {
-
+      await supabase.from('availability_slots').update({
+        status: 'available',
+        booking_source: null,
+        booked_by_user_id: null,
+      }).eq('id', slotId);
       return { success: false, error: 'Failed to create booking.' };
     }
-
-    // Update slot to booked
-    await adminClient.from('availability_slots').update({ status: 'booked' }).eq('id', slotId);
 
     return {
       success: true,
@@ -649,6 +664,8 @@ export class GeminiLiveSession {
         service_category: serviceType,
         date: resolvedDate,
         time: resolvedTime,
+        slot_id: slotId,
+        booking_source: 'app',
         status: 'confirmed',
       },
     };
@@ -720,6 +737,7 @@ export class GeminiLiveSession {
           const providers = result.providers as Record<string, unknown>[];
           const best = providers[0];
           if (best) {
+            const availableSlots = ((best.available_slots as Record<string, unknown>[]) || []).slice(0, 4);
             return {
               success: true,
               count: providers.length,
@@ -729,11 +747,14 @@ export class GeminiLiveSession {
                 distance: best.distance_text,
                 trust: best.trust_score,
                 price_range: `${best.price_min}-${best.price_max}`,
-                available: (best.available_slots as unknown[])?.length > 0,
+                available: availableSlots.length > 0,
                 provider_id: best.id,
-                slot_id: (best.available_slots as Record<string, unknown>[])?.[0]?.id || '',
-                slot_date: (best.available_slots as Record<string, unknown>[])?.[0]?.slot_date || '',
-                slot_time: (best.available_slots as Record<string, unknown>[])?.[0]?.start_time || '',
+                available_slots: availableSlots.map((slot) => ({
+                  slot_id: slot.id,
+                  date: slot.slot_date,
+                  start_time: slot.start_time,
+                  end_time: slot.end_time,
+                })),
               },
             };
           }

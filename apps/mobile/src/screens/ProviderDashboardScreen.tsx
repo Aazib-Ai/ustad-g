@@ -113,9 +113,9 @@ export default function ProviderDashboardScreen() {
 
   const quickActions = [
     { icon: 'clock' as const, label: 'Availability', route: '/provider-availability' },
+    { icon: 'phone' as const, label: 'Offline Slot', route: '/provider-availability' },
     { icon: 'calendar' as const, label: 'My Jobs', route: '/(provider-tabs)/provider-jobs' },
     { icon: 'message-circle' as const, label: 'Messages', route: '/(provider-tabs)/provider-messages' },
-    { icon: 'user' as const, label: 'Profile', route: '/(provider-tabs)/provider-profile' },
   ];
 
   const handleToggleAvailability = async (val: boolean) => {

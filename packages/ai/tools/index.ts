@@ -24,5 +24,9 @@ export {
 } from './bookingTool';
 
 export {
+  createFollowUpRecords,
+} from './followUpTool';
+
+export {
   logTrace, logTraces, createTraceEntry,
 } from './traceTool';

@@ -50,37 +50,73 @@ export async function createBooking(input: CreateBookingInput): Promise<BookingR
   try {
     // Validate provider
     const { data: provider, error: pErr } = await client
-      .from('providers').select('id, status').eq('id', input.providerId).single();
+      .from('providers')
+      .select('id, status, business_name')
+      .eq('id', input.providerId)
+      .single();
     if (pErr || !provider) return { success: false, booking: null, error: 'Provider not found' };
     if (provider.status === 'offline') return { success: false, booking: null, error: 'Provider offline' };
 
     // Validate slot (prevent double booking)
     const { data: slot, error: sErr } = await client
-      .from('availability_slots').select('id, status').eq('id', input.slotId).single();
+      .from('availability_slots')
+      .select('id, status, provider_id, slot_date, start_time, end_time')
+      .eq('id', input.slotId)
+      .single();
     if (sErr || !slot) return { success: false, booking: null, error: 'Slot not found' };
+    if (slot.provider_id !== input.providerId) {
+      return { success: false, booking: null, error: 'Slot does not belong to provider' };
+    }
     if (slot.status !== 'available') return { success: false, booking: null, error: 'Slot already booked' };
 
     const bookingCode = generateBookingCode();
     const bookingId = crypto.randomUUID();
 
+    const { data: claimedSlot, error: claimErr } = await client
+      .from('availability_slots')
+      .update({ status: 'booked', booking_source: 'app', booked_by_user_id: input.userId })
+      .eq('id', input.slotId)
+      .eq('status', 'available')
+      .select('id, slot_date, start_time, end_time')
+      .single();
+    if (claimErr || !claimedSlot) {
+      return { success: false, booking: null, error: 'Slot already booked' };
+    }
+
     // Create booking
     const { error: iErr } = await client.from('bookings').insert({
-      id: bookingId, booking_code: bookingCode, customer_id: input.userId,
-      provider_id: input.providerId, service_type: input.serviceType,
-      date: input.date, time: input.time, area: input.area,
-      status: 'confirmed', slot_id: input.slotId, created_at: new Date().toISOString(),
+      id: bookingId,
+      booking_code: bookingCode,
+      customer_id: input.userId,
+      provider_id: input.providerId,
+      slot_id: input.slotId,
+      service_category: input.serviceType,
+      location_text: input.area,
+      booking_date: claimedSlot.slot_date,
+      start_time: claimedSlot.start_time,
+      end_time: claimedSlot.end_time,
+      status: 'confirmed',
+      booking_source: 'app',
+      confirmation_message: `Booking confirmed with ${provider.business_name}. Code: ${bookingCode}`,
+      created_at: new Date().toISOString(),
     });
-    if (iErr) return { success: false, booking: null, error: iErr.message };
-
-    // Update slot to booked
-    await client.from('availability_slots').update({ status: 'booked' }).eq('id', input.slotId);
+    if (iErr) {
+      await client
+        .from('availability_slots')
+        .update({ status: 'available', booking_source: null, booked_by_user_id: null })
+        .eq('id', input.slotId);
+      return { success: false, booking: null, error: iErr.message };
+    }
 
     return {
       success: true, error: null,
       booking: {
         id: bookingId, bookingCode, userId: input.userId, providerId: input.providerId,
-        providerName: input.providerName, serviceType: input.serviceType,
-        date: input.date, time: input.time, area: input.area,
+        providerName: (provider.business_name as string) || input.providerName,
+        serviceType: input.serviceType,
+        date: claimedSlot.slot_date as string,
+        time: claimedSlot.start_time as string,
+        area: input.area,
         status: 'confirmed', createdAt: new Date().toISOString(),
       },
     };

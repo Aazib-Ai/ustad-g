@@ -150,7 +150,7 @@ export async function checkAvailableSlots(
     .from('availability_slots')
     .select('id, start_time, end_time, status')
     .eq('provider_id', input.providerId)
-    .eq('date', input.date)
+    .eq('slot_date', input.date)
     .eq('status', 'available')
     .order('start_time', { ascending: true });
 

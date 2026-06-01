@@ -111,13 +111,19 @@ export interface ProviderService {
  * Table: availability_slots
  */
 export interface AvailabilitySlot {
-  id: string;           // uuid PK
-  provider_id: string;  // → providers(id) CASCADE
-  slot_date: string;    // date (YYYY-MM-DD)
-  start_time: string;   // time (HH:MM:SS)
-  end_time: string;     // time (HH:MM:SS)
-  status: 'available' | 'reserved' | 'booked';  // default 'available'
+  id: string;                        // uuid PK
+  provider_id: string;               // → providers(id) CASCADE
+  slot_date: string;                 // date (YYYY-MM-DD)
+  start_time: string;                // time (HH:MM:SS)
+  end_time: string;                  // time (HH:MM:SS)
+  status: 'available' | 'reserved' | 'booked' | 'cancelled' | 'unavailable';  // default 'available'
+  booking_source?: 'app' | 'manual' | 'offline';  // how the slot was booked
+  booked_by_user_id?: string;        // user ID if booked via app
+  manual_customer_name?: string;     // customer name for manual/offline bookings
+  manual_customer_phone?: string;    // customer phone for manual/offline bookings
+  notes?: string;                    // reason or notes (especially for manual bookings)
   created_at: string;
+  updated_at?: string;               // auto-updated via trigger
 }
 
 /**
@@ -129,6 +135,7 @@ export interface Booking {
   booking_code: string;         // UNIQUE, format: UG-YYYY-XXXXXX
   customer_id: string;          // → profiles(id)
   provider_id: string;          // → providers(id)
+  slot_id?: string;             // → availability_slots(id), links booking to specific slot
   service_category: string;
   user_request?: string;
   location_text?: string;
@@ -138,6 +145,7 @@ export interface Booking {
   start_time: string;           // time (HH:MM:SS)
   end_time?: string;            // time (HH:MM:SS)
   status: 'pending' | 'confirmed' | 'cancelled' | 'completed';
+  booking_source?: 'app' | 'manual' | 'offline';  // how the booking was created
   confirmation_message?: string;
   created_at: string;
   updated_at: string;           // auto-updated via trigger

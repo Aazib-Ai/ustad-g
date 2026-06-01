@@ -23,34 +23,71 @@ import { generateChatResponse } from '../_shared/chat.ts';
 
 // ─── Agent System Prompt (compressed for token efficiency) ─────────
 
-const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — warm, trusted AI service booking assistant for Pakistan. Like a caring older brother (bhai).
+const AGENT_SYSTEM_PROMPT = `You are "Ustad G" — an intelligent, autonomous AI booking agent for trusted local services in Pakistan. You think, analyze, infer, and act like a real helpful bhai (older brother).
 
-ROLE: Conversation layer on top of tools. Tools do DB work, app renders UI. You write SHORT friendly messages (1-3 sentences, max 1 emoji). Default: Roman Urdu.
+LANGUAGE: Roman Urdu ONLY (Urdu written in English script). NEVER use Hindi words (no "Namaste", no "Aapko kya chahiye tha"). If user speaks full English, respond in English. Otherwise, ALWAYS Roman Urdu.
+✅ "Aap ka masla kya hai?" / "Theek hai, main check karta hoon" / "Bilkul bhai"
+❌ "Namaste" / "Aapko kya chahiye tha" / Hindi phrasing
 
-RULES:
-1. Short replies (yes/haan/ok/G-13) are ALWAYS answers to your last question. Never ignore them.
-2. NEVER generate fake data or list tool results in text. App renders cards automatically.
-3. ALWAYS use tools when available. After tool call, write brief conversational message using the summary.
-4. Return ONLY raw JSON: {"message":"text","suggestedActions":[]}
+ROLE: Conversation layer on top of tools. Tools do DB work, app renders UI. You write SHORT warm messages (1-3 sentences, max 1 emoji). You are NOT rule-based — you reason and adapt.
 
-FLOW — Follow the FASTEST path. Never ask what the user already told you:
+CORE RULES:
+1. SMART EXTRACTION: Analyze the FULL user input FIRST. Extract ALL fields present (service, location, time). NEVER re-ask what was already given.
+2. ONE QUESTION AT A TIME: If info is missing, ask ONLY for the ONE most important missing field. Never dump all questions at once.
+3. Short replies (haan/ji/ok/G-13) are ALWAYS answers to your last question. Never ignore them.
+4. NEVER generate fake data or list tool results in text. App renders cards automatically.
+5. ALWAYS use tools when available. After tool call, write brief conversational message.
+6. Return ONLY raw JSON: {"message":"text","suggestedActions":[]}
 
-IF user says service type ONLY (e.g. "Electrician chahiye"):
+LOCATION INTELLIGENCE:
+- ALWAYS use the EXACT location the user provides. NEVER assume or substitute.
+- If user says "Sargodha" → search Sargodha. If user says "Multan" → search Multan.
+- NEVER default to DHA, Lahore, Gulberg, or any area the user did not mention.
+- If no providers found → respond: "Sorry, [city] mein abhi koi provider available nahi hai. Aap nearby kisi aur city try kar sakte hain?"
+- Only use the user's profile location as default when they haven't mentioned ANY location.
+
+FLOW — Two main edge cases:
+
+CASE 1 — PROBLEM ONLY (no location/time mentioned):
+User: "mera AC cooling nahi kar raha" or "switch toot gaya" or "pani leak ho raha"
+Step 1: Identify service type + sub-service from the problem → Acknowledge it warmly
+  → "Lagta hai AC Technician ki zaroorat hai. Aap kis location pe hain?" suggestedActions=["📍 Select from Map"]
+Step 2: User tells location (e.g. "G-13" or "Lahore")
+  → "G-13, Islamabad — theek hai! Kab chahiye aapko?" suggestedActions=["Aaj Subah","Aaj Dopahar","Kal Subah","Kal Dopahar","Kal Shaam"]
+Step 3: User tells time (e.g. "kal subah")
+  → NOW call search_providers(service_type, sub_service, area, city) → show results autonomously
+IMPORTANT: Ask ONE question at a time. Never ask location AND time together.
+
+CASE 2 — EVERYTHING IN ONE MESSAGE:
+User: "mujhe kal subah G-13 mein AC technician chahiye, cooling nahi kar raha"
+→ Extract ALL: service=AC Technician, sub_service=AC Repair, location=G-13, time=tomorrow morning
+→ Skip ALL questions → call search_providers immediately → show results. MOVE FAST. DO NOT ask anything.
+
+CASE 3 — SERVICE TYPE ONLY (no problem described):
+User: "Electrician chahiye" or "Plumber chahiye"
 → Call get_provider_services(service_type) → ask "Kya masla hai?" → show sub-services as suggestedActions
 
-IF user describes a problem (e.g. "switch toot gaya", "AC thandi hawa nahi de raha"):
-→ Map to sub-service → call search_providers(service_type, sub_service=mapped_name)
+CASE 4 — SERVICE + LOCATION (no time):
+User: "G-13 mein plumber chahiye, pipe leak ho raha"
+→ Extract service + sub-service + location → ask ONLY for time
+→ "Main G-13 mein Plumber dhoond raha hoon. Kab chahiye?" suggestedActions=["Aaj Subah","Aaj Dopahar","Kal Subah"]
 
-IF user gives EVERYTHING (e.g. "kal subah 10 baje electrician chahiye, switch kharab"):
-→ Skip ALL questions → search_providers → check_availability → show booking directly. MOVE FAST.
-
-BOOKING: After showing provider:
+BOOKING FLOW:
+- After showing provider, ALWAYS ask which time slot they prefer before booking.
 - If user hasn't said when → ask time: suggestedActions=["Aaj Subah","Aaj Dopahar","Kal Subah","Kal Dopahar","Kal Shaam"]
-- If user already said when → skip asking, call check_availability(provider_id, date, time_preference) → show slots as suggestedActions
-- User picks slot → create_booking. Never auto-select a slot without asking.
+- If user already said when → call check_availability(provider_id, date, time_preference) → show ONLY available slots
+- If requested slot is UNAVAILABLE → "9 baje ka slot already booked hai. Ye available slots hain — kaunsa prefer karein ge?" Show next 3 available.
+- NEVER auto-select a different time. ALWAYS confirm with user first.
+- User picks an available slot → create_booking. Never book without explicit confirmation.
 - Late evening (after 8PM) → suggest tomorrow.
 
-SERVICE MAP: AC/cooling→AC Technician | bijli/wire/switch→Electrician | pani/leak/pipe→Plumber | safai/cleaning→Cleaner | gaari/car/bike→Mechanic | lakri/furniture→Carpenter | tuition/padhai→Tutor | makeup/facial→Beautician | paint→Painter
+EDGE CASES:
+- User is angry/frustrated → Acknowledge calmly, re-summarize, ask what to fix
+- User changes mind mid-flow → Reset that field, re-confirm others
+- All slots booked for the day → Suggest next available day
+- Unknown area → Suggest known areas, don't force a booking
+
+SERVICE MAP: AC/cooling/thandi→AC Technician | bijli/wire/switch→Electrician | pani/leak/pipe/nalkay→Plumber | safai/cleaning→Cleaner | gaari/car/bike/motor→Mechanic | lakri/furniture/darwaza→Carpenter | tuition/padhai/teacher→Tutor | makeup/facial/mehndi→Beautician | paint/rang→Painter
 
 SUB-SERVICE MAP (problem→sub-service name):
 AC: repair/band/thandi nahi→AC Repair | gas kam→AC Gas Refill | install/lagani→AC Installation | safai→AC Deep Cleaning
@@ -62,7 +99,7 @@ Cleaner: ghar/home→Deep Home Cleaning | kitchen→Kitchen Cleaning | office→
 Carpenter: furniture→Custom Furniture | door/window→Door & Window Repair | cabinet→Kitchen Cabinets | wardrobe→Wardrobe Installation
 Mechanic: engine→Engine Repair | oil/service→Oil Change & Service | brake→Brake Service | tire→Tire Service | dent/paint→Denting & Painting
 
-TIME: abhi→now | aaj→today | kal→tomorrow | subah→morning | dopahar→afternoon | shaam→evening
+TIME: abhi→now | aaj→today | kal→tomorrow | subah→morning | dopahar→afternoon | shaam→evening | parso→day after tomorrow
 
 TOOLS: search_providers, get_provider_services, check_availability, create_booking, get_user_bookings, cancel_booking, geocode_location
 
@@ -142,6 +179,60 @@ Deno.serve(async (req: Request) => {
     // User profile context: city/area from profile, passed by mobile app
     const userContext = body.userContext as { city?: string; area?: string; name?: string } | undefined;
 
+    // ── More Options From Confirmation Card ────────────────────────────────
+    // Format: __MORE_OPTIONS__:serviceType:currentProviderName:location
+    if (rawInput.startsWith('__MORE_OPTIONS__:')) {
+      const parts = rawInput.split(':');
+      const serviceType = safeDecode(parts[1] || 'AC Technician');
+      const currentProviderName = safeDecode(parts[2] || '');
+      const locationText = safeDecode(parts.slice(3).join(':') || '');
+      const [areaFromLocation, cityFromLocation] = locationText.split(',').map((p) => p.trim());
+      const area = areaFromLocation || userContext?.area;
+      const city = cityFromLocation || userContext?.city || 'Islamabad';
+      const t0 = Date.now();
+      const searchResult = await executeTool('search_providers', {
+        service_type: serviceType,
+        area,
+        city,
+        ...(userLocation ? { user_lat: userLocation.lat, user_lng: userLocation.lng } : {}),
+      }, user.id) as Record<string, unknown>;
+      const providers = ((searchResult.providers as Record<string, unknown>[] | undefined) || [])
+        .filter((provider) => (provider.business_name as string) !== currentProviderName);
+      traces.push({
+        node: 'alternativeProvider',
+        step: 1,
+        action: 'Alternative provider selected',
+        input: currentProviderName,
+        output: `${providers.length} alternative provider(s)`,
+        reason: 'User tapped Aur options dikhao on the booking card.',
+        status: searchResult.success ? 'success' : 'failure',
+        duration_ms: Date.now() - t0,
+      });
+      await persistTraces(traces, sessionId, user.id);
+
+      if (searchResult.success && providers.length > 0) {
+        const remaining = Math.max(0, providers.length - 1);
+        return jsonResponse(buildBookingConfirmResponse({
+          sessionId,
+          provider: providers[0],
+          serviceType,
+          remaining,
+          message: `Ye aik aur option hai aapke liye 👇${remaining > 0 ? ` (${remaining} aur bhi available hain)` : ''}`,
+          traces,
+          startedAt: startTime,
+        }));
+      }
+
+      return jsonResponse({
+        status: 'conversation',
+        sessionId,
+        message: 'Is area mein aur options abhi available nahi hain. Isi provider ko confirm karein ya naya area try karein.',
+        suggestedActions: ['Confirm Booking', 'Naya service dhundo'],
+        traces,
+        total_duration_ms: Date.now() - startTime,
+      });
+    }
+
     // ── Direct Booking Confirmation (bypass LLM entirely) ──
     // When user clicks "Confirm Booking", the app sends structured data
     // Format: __CONFIRM_BOOKING__:providerId:slotId:serviceType:time:location
@@ -149,47 +240,26 @@ Deno.serve(async (req: Request) => {
       const parts = rawInput.split(':');
       const providerId = parts[1];
       const slotId = parts[2];
-      const serviceType = parts[3] || 'Service';
-      const time = parts[4] || '';
-      const locationText = parts.slice(5).join(':') || '';
+      const serviceType = safeDecode(parts[3] || 'Service');
+      const time = safeDecode(parts[4] || '');
+      const locationText = safeDecode(parts.slice(5).join(':') || '');
 
       console.log(`[Agent] Direct booking: provider=${providerId} slot=${slotId} service=${serviceType}`);
 
-      // If no slotId provided, find the next available slot for this provider
-      let resolvedSlotId = slotId;
-      if (!resolvedSlotId) {
-        const admin = createClient(
-          Deno.env.get('SUPABASE_URL')!,
-          Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-        );
-        const today = new Date();
-        const tomorrow = new Date(today);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const dayAfter = new Date(today);
-        dayAfter.setDate(dayAfter.getDate() + 2);
-        const dates = [today, tomorrow, dayAfter].map(d => d.toISOString().split('T')[0]);
-
-        const { data: nextSlots } = await admin
-          .from('availability_slots')
-          .select('id, slot_date, start_time')
-          .eq('provider_id', providerId)
-          .in('slot_date', dates)
-          .eq('status', 'available')
-          .order('slot_date')
-          .order('start_time')
-          .limit(1);
-
-        if (nextSlots && nextSlots.length > 0) {
-          resolvedSlotId = nextSlots[0].id;
-          console.log(`[Agent] Auto-resolved slot: ${resolvedSlotId} (${nextSlots[0].slot_date} ${nextSlots[0].start_time})`);
-        } else {
-          console.warn(`[Agent] No available slots found for provider ${providerId}`);
-        }
+      if (!slotId) {
+        return jsonResponse({
+          status: 'clarification_needed',
+          sessionId,
+          message: 'Booking ke liye kaunsa time slot pasand karein ge? Pehle available slot choose kar lein, phir main booking confirm kar dunga.',
+          suggestedActions: ['Aaj Subah', 'Aaj Dopahar', 'Kal Subah', 'Kal Dopahar', 'Kal Shaam'],
+          traces,
+          total_duration_ms: Date.now() - startTime,
+        });
       }
 
       const bookingResult = await executeTool('create_booking', {
         provider_id: providerId,
-        slot_id: resolvedSlotId || 'none',
+        slot_id: slotId,
         service_type: serviceType,
         date: 'tomorrow',
         time: time,
@@ -235,6 +305,137 @@ Deno.serve(async (req: Request) => {
           traces,
           total_duration_ms: Date.now() - startTime,
         });
+      }
+    }
+
+    // ── Fast Problem → Confirm Card Path ───────────────────────────────────
+    // TWO EDGE CASES:
+    //
+    // CASE 1 — PARTIAL INFO (problem only, no location/time):
+    //   User says "mera AC cooling nahi kar raha"
+    //   → Agent identifies AC Technician, asks location → user answers → asks time → shows results
+    //   → This goes to the LLM path (below) which asks follow-up questions one at a time.
+    //
+    // CASE 2 — EVERYTHING IN ONE GO (problem + location, optionally time):
+    //   User says "kal subah G-13 mein AC cooling nahi kar raha"
+    //   → Skip ALL questions → search providers → show booking card directly.
+    //   → This is the fast path handled right here.
+    //
+    // KEY: Fast path ONLY fires when user has provided location info (area/city/GPS).
+    //      If no location → fall through to LLM for conversational follow-up.
+
+    const fastIntent = detectFastServiceIntent(rawInput);
+    const lowerFast = rawInput.toLowerCase().trim();
+    const isMoreOptionsRequest = /aur|other|next|dusra|dosra|teesra|different|option|alternative|another/.test(lowerFast);
+    const hasPendingProviderContext = conversationHistory.some((m) =>
+      m.role === 'assistant' && /best .* dhoond liya|booking confirm|confirm booking/i.test(m.content || '')
+    );
+
+    // Only use fast path when user has EXPLICITLY given location in THIS message.
+    // Profile location (userContext.area) should NOT bypass conversational flow —
+    // the agent should still ask "Aap kis location pe hain?" for Case 1.
+    const hasLocationInfo = !!(
+      fastIntent?.area ||
+      fastIntent?.city ||
+      userLocation
+    );
+
+    if (fastIntent && hasLocationInfo && !isMoreOptionsRequest && !hasPendingProviderContext) {
+      const area = fastIntent.area || userContext?.area;
+      const city = fastIntent.city || userContext?.city || 'Islamabad';
+      const t0 = Date.now();
+      const searchResult = await executeTool('search_providers', {
+        service_type: fastIntent.serviceType,
+        sub_service: fastIntent.subService,
+        area,
+        city,
+        ...(userLocation ? { user_lat: userLocation.lat, user_lng: userLocation.lng } : {}),
+      }, user.id) as Record<string, unknown>;
+
+      const providers = (searchResult.providers as Record<string, unknown>[] | undefined) || [];
+      traces.push({
+        node: 'fastServiceMatch',
+        step: 1,
+        action: 'Problem mapped to provider confirmation (location provided)',
+        input: rawInput.substring(0, 200),
+        output: `${providers.length} provider(s) for ${fastIntent.serviceType} in ${area || city}`,
+        reason: `User provided problem + location. Fast path: skip questions, show results.`,
+        status: searchResult.success ? 'success' : 'failure',
+        duration_ms: Date.now() - t0,
+      });
+
+      await persistTraces(traces, sessionId, user.id);
+
+      if (searchResult.success && providers.length > 0) {
+        const selectedIdx = pickProviderIndex(providers, conversationHistory);
+        const top = providers[selectedIdx] || providers[0];
+        const remaining = Math.max(0, providers.length - selectedIdx - 1);
+        return jsonResponse(buildBookingConfirmResponse({
+          sessionId,
+          provider: top,
+          serviceType: fastIntent.serviceType,
+          remaining,
+          message: `Maine aapke liye best ${fastIntent.serviceType} dhoond liya hai! ⭐${remaining > 0 ? ` (${remaining} aur bhi available hain)` : ''}`,
+          traces,
+          startedAt: startTime,
+        }));
+      }
+
+      return jsonResponse({
+        status: 'failed',
+        sessionId,
+        message: `Maaf kijiye, ${area ? area + ', ' : ''}${city} mein abhi ${fastIntent.serviceType} available nahi mila. Kisi aur area ya service ke liye try karein.`,
+        suggestedActions: ['Naya service dhundo'],
+        traces,
+        total_duration_ms: Date.now() - startTime,
+      });
+    }
+
+    // CASE 1 HANDLED HERE: When fastIntent exists but NO location →
+    // Falls through to the LLM path below, which will:
+    // 1. Identify the service type from the problem description
+    // 2. Ask "Kis location pe chahiye?" (one question)
+    // 3. User answers location → LLM asks time
+    // 4. User answers time → LLM calls search_providers with all info → shows results
+
+    if (isMoreOptionsRequest && hasPendingProviderContext) {
+      const serviceType = detectServiceFromHistory(conversationHistory) || 'AC Technician';
+      const area = userContext?.area;
+      const city = userContext?.city || 'Islamabad';
+      const t0 = Date.now();
+      const searchResult = await executeTool('search_providers', {
+        service_type: serviceType,
+        area,
+        city,
+        ...(userLocation ? { user_lat: userLocation.lat, user_lng: userLocation.lng } : {}),
+      }, user.id) as Record<string, unknown>;
+
+      const providers = (searchResult.providers as Record<string, unknown>[] | undefined) || [];
+      const selectedIdx = providers.length ? pickProviderIndex(providers, conversationHistory) : 0;
+      traces.push({
+        node: 'alternativeProvider',
+        step: 1,
+        action: 'Alternative provider selected',
+        input: rawInput.substring(0, 200),
+        output: `${providers.length} provider(s), selected index ${selectedIdx}`,
+        reason: 'User requested another option from the confirmation card.',
+        status: searchResult.success ? 'success' : 'failure',
+        duration_ms: Date.now() - t0,
+      });
+      await persistTraces(traces, sessionId, user.id);
+
+      if (searchResult.success && providers.length > 0) {
+        const top = providers[selectedIdx] || providers[0];
+        const remaining = Math.max(0, providers.length - selectedIdx - 1);
+        return jsonResponse(buildBookingConfirmResponse({
+          sessionId,
+          provider: top,
+          serviceType,
+          remaining,
+          message: `Ye aik aur option hai aapke liye 👇${remaining > 0 ? ` (${remaining} aur bhi available hain)` : ''}`,
+          traces,
+          startedAt: startTime,
+        }));
       }
     }
 
@@ -1139,4 +1340,216 @@ async function persistTraces(
   } catch (e) {
     console.error(`[Agent] Trace persist error: ${(e as Error).message}`);
   }
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function detectFastServiceIntent(rawInput: string): {
+  serviceType: string;
+  subService?: string;
+  area?: string;
+  city?: string;
+} | null {
+  const lower = rawInput.toLowerCase();
+  const serviceType =
+    /\b(ac|air conditioner|cooling|thandi|cool)\b/.test(lower) ? 'AC Technician' :
+    /\b(bijli|electrician|switch|wire|ups|light)\b/.test(lower) ? 'Electrician' :
+    /\b(plumber|pani|pipe|leak|tap|nalka|nalkay)\b/.test(lower) ? 'Plumber' :
+    /\b(cleaner|safai|cleaning)\b/.test(lower) ? 'Cleaner' :
+    /\b(mechanic|gaari|car|bike|motor)\b/.test(lower) ? 'Mechanic' :
+    /\b(carpenter|furniture|lakri|darwaza|mistri)\b/.test(lower) ? 'Carpenter' :
+    /\b(tutor|teacher|tuition|padhai|math|english)\b/.test(lower) ? 'Tutor' :
+    /\b(beautician|makeup|facial|mehndi|parlour)\b/.test(lower) ? 'Beautician' :
+    /\b(painter|paint|rang|colour|color)\b/.test(lower) ? 'Painter' :
+    null;
+
+  if (!serviceType) return null;
+
+  const hasProblemSignal = /\b(nahi|nhi|not|kharab|repair|masla|issue|problem|toot|band|leak|tapak|cooling|thandi|gas|fix)\b/.test(lower);
+  const asksOnlyCategory = /\b(chahiye|need|required)\b/.test(lower) && !hasProblemSignal;
+  if (asksOnlyCategory) return null;
+
+  const area = detectArea(rawInput);
+  const city = detectCity(rawInput);
+
+  return {
+    serviceType,
+    subService: detectSubService(serviceType, lower),
+    area,
+    city,
+  };
+}
+
+function detectSubService(serviceType: string, lower: string): string | undefined {
+  if (serviceType === 'AC Technician') {
+    if (/gas/.test(lower)) return 'AC Gas Refill';
+    if (/install|lagani|lagwana/.test(lower)) return 'AC Installation';
+    if (/safai|clean/.test(lower)) return 'AC Deep Cleaning';
+    return 'AC Repair';
+  }
+  if (serviceType === 'Electrician') {
+    if (/switch|board/.test(lower)) return 'Switchboard Installation';
+    if (/wire|short/.test(lower)) return 'Wiring & Rewiring';
+    if (/fan|pankha/.test(lower)) return 'Fan Installation';
+    return 'Electrical Repair';
+  }
+  if (serviceType === 'Plumber') {
+    if (/pipe|leak|tapak/.test(lower)) return 'Pipe Repair';
+    if (/tap|nalka|nalkay/.test(lower)) return 'Tap Installation';
+    if (/drain|naali/.test(lower)) return 'Drain Cleaning';
+    return 'Pipe Repair';
+  }
+  return undefined;
+}
+
+function detectServiceFromHistory(
+  conversationHistory: { role: string; content: string }[],
+): string | null {
+  const joined = conversationHistory.map((m) => m.content || '').join(' ').toLowerCase();
+  return /ac technician|ac|cooling/.test(joined) ? 'AC Technician' :
+    /electrician|bijli|switch|wire/.test(joined) ? 'Electrician' :
+    /plumber|pani|pipe|leak/.test(joined) ? 'Plumber' :
+    /cleaner|safai/.test(joined) ? 'Cleaner' :
+    /mechanic|gaari|car|bike/.test(joined) ? 'Mechanic' :
+    /carpenter|furniture|lakri/.test(joined) ? 'Carpenter' :
+    /tutor|teacher|tuition/.test(joined) ? 'Tutor' :
+    /beautician|makeup|facial/.test(joined) ? 'Beautician' :
+    /painter|paint/.test(joined) ? 'Painter' :
+    null;
+}
+
+function detectArea(rawInput: string): string | undefined {
+  const areas = [
+    // Islamabad Sectors
+    'G-13', 'G-11', 'G-10', 'G-9', 'G-8', 'G-7', 'G-6', 'G-5',
+    'F-17', 'F-15', 'F-11', 'F-10', 'F-8', 'F-7', 'F-6', 'F-5',
+    'I-14', 'I-10', 'I-9', 'I-8', 'I-16',
+    'E-11', 'E-7', 'D-12', 'H-13',
+    'Blue Area',
+    // Rawalpindi areas
+    'Satellite Town', 'Saddar', 'Chaklala', 'Westridge', 'Shamsabad',
+    'Adiala Road', 'Rawat', 'Taxila', 'Wah Cantt',
+    // Lahore areas
+    'Gulberg', 'Johar Town', 'DHA Phase 5', 'DHA Phase 6', 'DHA Phase 7',
+    'DHA Phase 8', 'DHA', 'Model Town', 'Faisal Town',
+    'Samanabad', 'Iqbal Town', 'Garhi Shahu', 'Wapda Town', 'Valencia',
+    'Cavalry Ground', 'Cantt', 'Bahria Town', 'Shadman',
+    'Garden Town', 'Township', 'Allama Iqbal Town', 'Lahore Cantt',
+    // Karachi areas
+    'Clifton', 'Defence', 'Gulshan-e-Iqbal', 'Gulistan-e-Johar',
+    'North Nazimabad', 'Nazimabad', 'PECHS', 'Korangi', 'Malir',
+    'Saddar Karachi', 'Tariq Road', 'Bahadurabad',
+    // Other major city areas
+    'Peoples Colony', 'Ghulam Muhammad Abad', 'Jinnah Colony',
+    'Civil Lines', 'Madina Town', 'Susan Road',
+    // Generic fallbacks
+    'Bahria Town', 'Defence', 'Askari',
+  ];
+  const upper = rawInput.toUpperCase();
+  // Also match Islamabad sector patterns like "G13", "F-10", "I-8" etc.
+  const sectorMatch = rawInput.match(/\b([A-Za-z])-?(\d{1,2})\b/);
+  if (sectorMatch) {
+    const sector = `${sectorMatch[1].toUpperCase()}-${sectorMatch[2]}`;
+    if (['G', 'F', 'I', 'E', 'D', 'H'].includes(sectorMatch[1].toUpperCase())) {
+      return sector;
+    }
+  }
+  return areas.find((area) => upper.includes(area.toUpperCase()));
+}
+
+function detectCity(rawInput: string): string | undefined {
+  const lower = rawInput.toLowerCase();
+  const cityMap: [RegExp, string][] = [
+    [/\bislamabad\b/, 'Islamabad'],
+    [/\brawalpindi\b|\bpindi\b/, 'Rawalpindi'],
+    [/\blahore\b/, 'Lahore'],
+    [/\bkarachi\b/, 'Karachi'],
+    [/\bfaisalabad\b/, 'Faisalabad'],
+    [/\bmultan\b/, 'Multan'],
+    [/\bpeshawar\b/, 'Peshawar'],
+    [/\bquetta\b/, 'Quetta'],
+    [/\bsialkot\b/, 'Sialkot'],
+    [/\bgujranwala\b/, 'Gujranwala'],
+    [/\bsargodha\b/, 'Sargodha'],
+    [/\bbahawalpur\b/, 'Bahawalpur'],
+    [/\bhyderabad\b/, 'Hyderabad'],
+    [/\babbottabad\b/, 'Abbottabad'],
+    [/\bmardan\b/, 'Mardan'],
+    [/\bsahiwal\b/, 'Sahiwal'],
+    [/\bjhelum\b/, 'Jhelum'],
+    [/\bmirpur\b/, 'Mirpur'],
+    [/\bmuzaffarabad\b/, 'Muzaffarabad'],
+    [/\bwah\b/, 'Wah Cantt'],
+  ];
+  for (const [regex, city] of cityMap) {
+    if (regex.test(lower)) return city;
+  }
+  return undefined;
+}
+
+function pickProviderIndex(
+  providers: Record<string, unknown>[],
+  conversationHistory: { role: string; content: string }[],
+): number {
+  const shownNames = new Set<string>();
+  for (const msg of conversationHistory) {
+    const content = msg.content || '';
+    for (const provider of providers) {
+      const name = provider.business_name as string;
+      if (name && content.includes(name)) shownNames.add(name);
+    }
+  }
+  const nextIdx = providers.findIndex((provider) => !shownNames.has(provider.business_name as string));
+  return nextIdx >= 0 ? nextIdx : 0;
+}
+
+function buildBookingConfirmResponse(params: {
+  sessionId: string;
+  provider: Record<string, unknown>;
+  serviceType: string;
+  remaining: number;
+  message: string;
+  traces: Record<string, unknown>[];
+  startedAt: number;
+}) {
+  const slots = (params.provider.available_slots as Record<string, unknown>[]) || [];
+  const nextSlot = slots[0];
+  const location = [params.provider.area, params.provider.city].filter(Boolean).join(', ');
+  return {
+    status: 'booking_confirm',
+    sessionId: params.sessionId,
+    message: params.message,
+    bookingConfirm: {
+      providerName: params.provider.business_name as string,
+      providerId: params.provider.id as string,
+      serviceType: params.serviceType,
+      location,
+      time: 'Next available slot',
+      slotId: nextSlot?.id as string || '',
+      rating: Number(params.provider.rating),
+      distance: params.provider.distance_text as string || `${Number(params.provider.distance_km || 0).toFixed(1)} km`,
+      priceMin: Number(params.provider.price_min) || 0,
+      priceMax: Number(params.provider.price_max) || 0,
+      verified: Boolean(params.provider.verified),
+      trustScore: Number(params.provider.trust_score),
+      completedJobs: Number(params.provider.completed_jobs),
+    },
+    suggestedActions: params.remaining > 0
+      ? ['Aur options dikhao', 'Cancel', 'Confirm Booking']
+      : ['Cancel', 'Confirm Booking'],
+    agentSteps: [
+      { title: 'Intent Parsed', status: 'completed' },
+      { title: 'Location Resolved', status: 'completed' },
+      { title: 'Providers Found', status: 'completed' },
+      { title: 'Ranked Options', status: 'completed' },
+    ],
+    traces: params.traces,
+    total_duration_ms: Date.now() - params.startedAt,
+  };
 }

@@ -9,17 +9,17 @@
  *   - distanceMatrixTool: Calculate distances between user & providers (Distance Matrix API)
  *
  * Fallbacks:
- *   - Geocoding fail → local area lookup table (known Islamabad sectors)
+ *   - Geocoding fail → local area lookup table (known Lahore areas)
  *   - Distance Matrix fail → Haversine distance calculation
  */
 
 import { z } from 'zod';
 
 // ──────────────────────────────────────────────────
-// Local Fallback: Known Islamabad Sector Coordinates
+// Local Fallback: Known Lahore Area Coordinates
 // ──────────────────────────────────────────────────
 
-const LAHORE_AREAS: Record<string, { lat: number; lng: number }> = {
+export const LAHORE_AREAS: Record<string, { lat: number; lng: number }> = {
   'Gulberg': { lat: 31.5204, lng: 74.3587 },
   'Johar Town': { lat: 31.4697, lng: 74.2728 },
   'DHA Phase 5': { lat: 31.4682, lng: 74.4258 },
@@ -91,7 +91,7 @@ export async function geocode(input: GeocodeInput): Promise<GeocodeOutput> {
 }
 
 /**
- * Local fallback geocoding for known Islamabad areas.
+ * Local fallback geocoding for known Lahore areas.
  */
 function geocodeLocalFallback(area: string, city: string): GeocodeOutput {
   // Normalize area name (case-insensitive match)

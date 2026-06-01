@@ -180,6 +180,26 @@ function renderMarkdownText(text: string, baseStyle: any) {
   });
 }
 
+function buildConfirmBookingCommand(confirmData: NonNullable<ChatMessage['bookingConfirm']>): string {
+  return [
+    '__CONFIRM_BOOKING__',
+    confirmData.providerId || '',
+    confirmData.slotId || '',
+    encodeURIComponent(confirmData.serviceType || 'Service'),
+    encodeURIComponent(confirmData.time || ''),
+    encodeURIComponent(confirmData.location || ''),
+  ].join(':');
+}
+
+function buildMoreOptionsCommand(confirmData: NonNullable<ChatMessage['bookingConfirm']>): string {
+  return [
+    '__MORE_OPTIONS__',
+    encodeURIComponent(confirmData.serviceType || 'Service'),
+    encodeURIComponent(confirmData.providerName || ''),
+    encodeURIComponent(confirmData.location || ''),
+  ].join(':');
+}
+
 // ─── Context-aware thinking labels (lightweight UX heuristic) ────
 const SERVICE_HINT_WORDS = [
   'ac', 'plumber', 'electrician', 'tutor', 'cleaner', 'carpenter',
@@ -212,7 +232,7 @@ function getThinkingLabels(text: string): string[] {
 const INITIAL_MESSAGES: ChatMessage[] = [{
   id: '0',
   role: 'assistant',
-  text: 'Assalam-u-Alaikum! 👋\n\nMain aapka AI Service Assistant hoon. Batayein aapko kya service chahiye — main best trusted providers dhoond kar dikhaon ga!',
+  text: 'Assalam-u-Alaikum! 👋\n\nMain Ustad G hoon — aapka trusted AI booking assistant. Batayein kya service chahiye — main best providers dhoond ke dikhata hoon!',
   timestamp: new Date(),
   suggestedActions: PARSER_CATEGORIES,
 }];
@@ -326,7 +346,7 @@ export default function AIChatScreen() {
     setMessages([{
       id: '0',
       role: 'assistant',
-      text: 'Assalam-u-Alaikum! 👋\n\nMain aapka AI Service Assistant hoon. Batayein aapko kya service chahiye — main best trusted providers dhoond kar dikhaon ga!',
+      text: 'Assalam-u-Alaikum! 👋\n\nMain Ustad G hoon — aapka trusted AI booking assistant. Batayein kya service chahiye — main best providers dhoond ke dikhata hoon!',
       timestamp: new Date(),
       suggestedActions: dynamicCategories,
     }]);
@@ -516,7 +536,7 @@ export default function AIChatScreen() {
           generalConfirmPhrases.some(p => lowerText === p);
         if (isBookingConfirm) {
           const bc = lastConfirm.bookingConfirm;
-          const confirmMsg = `__CONFIRM_BOOKING__:${bc.providerId}:${bc.slotId || ''}:${bc.serviceType}:${bc.time}:${bc.location}`;
+          const confirmMsg = buildConfirmBookingCommand(bc);
 
           return handleSend(confirmMsg);
         }
@@ -524,7 +544,11 @@ export default function AIChatScreen() {
     }
 
     // Add user message — show friendly text for structured booking confirmations
-    const displayText = text.startsWith('__CONFIRM_BOOKING__') ? 'Booking confirm karo ✅' : text;
+    const displayText = text.startsWith('__CONFIRM_BOOKING__')
+      ? 'Booking confirm karo ✅'
+      : text.startsWith('__MORE_OPTIONS__')
+        ? 'Aur options dikhao 🔄'
+        : text;
     const userMsg: ChatMessage = {
       id: Date.now().toString(), role: 'user', text: displayText, timestamp: new Date(),
     };
@@ -775,13 +799,20 @@ export default function AIChatScreen() {
                       onConfirm={() => {
                         const confirmData = item.bookingConfirm;
                         if (confirmData?.providerId && confirmData?.slotId) {
-                          handleSend(`__CONFIRM_BOOKING__:${confirmData.providerId}:${confirmData.slotId}:${confirmData.serviceType}:${confirmData.time}:${confirmData.location}`);
+                          handleSend(buildConfirmBookingCommand(confirmData));
                         } else {
                           handleSend('Haan confirm karo');
                         }
                       }}
                       onCancel={() => handleSend('Cancel karo')}
-                      onShowOtherOptions={() => handleSend('Aur options dikhao')}
+                      onShowOtherOptions={() => {
+                        const confirmData = item.bookingConfirm;
+                        if (confirmData) {
+                          handleSend(buildMoreOptionsCommand(confirmData));
+                        } else {
+                          handleSend('Aur options dikhao');
+                        }
+                      }}
                       isLoading={isSending}
                     />
                   )}
